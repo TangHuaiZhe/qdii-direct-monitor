@@ -572,9 +572,30 @@ test("JPMorgan search failure returns unknown instead of trusting a product labe
   assert.equal(rows[0].reliability.grade, "D");
 });
 
-test("Guotai reads the official inline daily purchase limit", () => {
-  const html = `<script>var gtOptions = { fundcode: '160213', limits: {"buy":{"high":100,"low":1,"add":null,"ccn":"申购","application":99999,"accumulation":100},"sell":{"mps":0.01}}, flags: {"subscribe_state":false,"closed":false} };</script>`;
-  assert.equal(guotai.parseInlineLimit(html), 100);
-  assert.equal(guotai.parseInlineLimit("<html>layout changed</html>"), null);
-  assert.equal(guotai.parseInlineLimit("limits: {\"buy\":{\"high\":null,\"accumulation\":null}}, flags: {}"), null);
+test("Guotai checks live subscription status before publishing the daily allowance", async () => {
+  const html = (subscribe, accumulation = 100, code = "160213") => [
+    "var gtOptions = {",
+    "fundcode: '" + code + "',",
+    'limits: {"buy":{"high":100,"accumulation":' + JSON.stringify(accumulation) + '}},',
+    'flags: {"subscribe_state":' + JSON.stringify(subscribe) + ',"closed":false},',
+    'fund_status: "created"};'
+  ].join("\n");
+  const fund = { code: "160213", name: "国泰纳斯达克100", manager: "国泰基金", currency: "CNY", shareClass: "A" };
+  const observedAt = "2026-12-07T08:41:12Z";
+  for (const [body, status, amount, grade] of [
+    [html(false), "suspended", null, "A"],
+    [html(true), "limited", 100, "A"],
+    [html(true, null), "unknown", null, "D"],
+    [html(null), "unknown", null, "D"],
+    [html(true, 100, "160216"), "unknown", null, "D"],
+    ["<html>layout changed</html>", "unknown", null, "D"]
+  ]) {
+    const rows = await guotai.collect(fund, { observedAt, warnings: [], timeoutMs: 10,
+      fetchResource: async (url) => ({ bytes: Buffer.from(body), contentType: "text/html", finalUrl: url }) });
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].channel.access, "web");
+    assert.equal(rows[0].status, status);
+    assert.equal(rows[0].limitAmount, amount);
+    assert.equal(rows[0].reliability.grade, grade);
+  }
 });
