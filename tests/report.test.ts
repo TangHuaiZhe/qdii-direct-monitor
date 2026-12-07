@@ -35,8 +35,7 @@ test("renders a self-contained Chinese HTML report", () => {
   assert.match(html, /综合费率从低到高/);
   assert.match(html, /og:image/);
   assert.match(html, /qdii-direct-monitor\/og\.png/);
-  assert.match(html, /--primary:#b4232f/);
-  assert.match(html, /--primary-deep:#781322/);
+  assert.match(html, /--primary:#0066cc/);
   assert.match(html, /class="masthead"/);
   assert.match(html, /class="snapshot" aria-label="场外基金最新快照"/);
   assert.match(html, /<a class="skip-link" href="#market-tabs">/);
@@ -84,8 +83,8 @@ test("renders the compact snapshot header and mobile card layout", () => {
   assert.doesNotMatch(html, /class="hero-code"/);
   assert.doesNotMatch(html, />NDX</);
   assert.doesNotMatch(html, /linear-gradient/);
-  assert.match(html, /\.masthead\{[^}]*border-left:4px solid var\(--primary\)[^}]*background:var\(--card\)/);
-  assert.match(html, /\.masthead h1\{[^}]*font-size:22px/);
+  assert.match(html, /\.masthead\{[^}]*background:var\(--card\)/);
+  assert.match(html, /\.masthead h1\{[^}]*font-size:24px/);
   assert.match(html, /\.snapshot\{[^}]*grid-template-columns:repeat\(4,minmax\(0,1fr\)\)/);
 });
 
@@ -184,7 +183,7 @@ test("renders an indexable fund detail page", () => {
   assert.match(html, /rel="canonical"/);
   assert.match(html, /application\/ld\+json/);
   assert.match(html, /最高可信直销额度/);
-  assert.match(html, /--primary:#b4232f/);
+  assert.match(html, /--primary:#0066cc/);
   assert.match(html, /class="fee-metric"/);
   assert.match(html, /十大持仓股/);
   assert.match(html, /目标 ETF 159632 穿透持仓/);
@@ -196,8 +195,8 @@ test("renders an indexable fund detail page", () => {
   assert.match(html, /报告期 2026-06-30/);
   assert.match(html, /class="holdings-table"/);
   assert.match(html, /nth-child\(4\).*display:none/);
-  assert.match(html, /\.metric \.fee-metric\{[^}]*background:#fff/);
-  assert.match(html, /\.metric span\{color:#f6dfe2/);
+  assert.match(html, /\.metric>div\{[^}]*background:var\(--paper\)/);
+  assert.match(html, /\.metric span\{color:var\(--muted\)/);
 });
 
 test("renders fund notice page and latest quota document links on detail pages", () => {
@@ -580,7 +579,7 @@ test("renders an onsite detail page with metrics, evidence and the OTC link", ()
   assert.match(html, /查看场外份额 016532 的申购额度/);
   assert.match(html, /历史溢价不代表未来/);
   assert.match(html, /数据仅供核验，不构成投资建议/);
-  assert.match(html, /--primary:#b4232f/);
+  assert.match(html, /--primary:#0066cc/);
   assert.match(html, /application\/ld\+json/);
 });
 
