@@ -17,6 +17,8 @@ function decodeNoticeRecords(text) {
 }
 
 function noticeAppliesToFund(title, fund) {
+  const scope = title.match(/((?:[A-Z]类(?:[、和及与])?)+)(?:基金)?(?:人民币|美元)?份额/);
+  if (scope && fund.shareClass && !scope[1].includes(fund.shareClass + "类")) return false;
   if (/美元份额/.test(title)) return fund.currency === "USD";
   if (/人民币份额/.test(title)) return fund.currency === "CNY";
   if (/人民币/.test(title)) return fund.currency === "CNY";
@@ -59,6 +61,7 @@ adapter.collect = async function collect(fund, context) {
     const searchUrl = `https://www.gffunds.com.cn/was5/web/search?channelid=228364&page=1&searchword=${encodeURIComponent(fund.code)}`;
     const search = await context.fetchResource(searchUrl, { allowedHosts: this.allowedHosts, timeoutMs: context.timeoutMs });
     const candidates = discoverNoticeCandidates(await resourceToText(search), fund);
+    if (!candidates.length) throw new Error("no applicable official purchase notice found");
     const timeline = await updateNoticeTimeline({
       adapter: this,
       fund,

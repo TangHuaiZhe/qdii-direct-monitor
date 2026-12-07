@@ -1,5 +1,6 @@
 "use strict";
 const { createAdapter } = require("./base");
+const { normalizeExtractedText, parseLimitEvent } = require("../parser");
 const { updateNoticeTimeline } = require("../notice-events");
 
 const API_URL = "https://www.dcfund.com.cn/servlet/json";
@@ -29,10 +30,25 @@ function discoverNoticeCandidates(payload, baseUrl) {
     .sort((a, b) => b.publishedAt.localeCompare(a.publishedAt)).slice(0, 12);
 }
 
+function parseDirectAmount(text, fund) {
+  const compact = normalizeExtractedText(text).replace(/\s+/g, "");
+  const section = compact.match(/通过本公司直销渠道(?:（[^）]*）)?申购本基金([^，。；]+)/)?.[1];
+  if (section) {
+    const match = section.match(/^((?:[A-Z]类(?:或|及|、)?)+)份额单日单个基金账户的申购及定期定额投资累计金额应不超过([\d,]+(?:\.\d+)?)元人民币$/);
+    if (!match || !match[1].includes(fund.shareClass + "类") || fund.currency !== "CNY") return null;
+    const amount = Number(match[2].replace(/,/g, ""));
+    return Number.isFinite(amount) && amount > 0 ? { amount, currency: "CNY" } : null;
+  }
+  if (/代销渠道|代销机构|非直销|其他销售渠道/.test(compact)) return null;
+  return parseLimitEvent(text, fund);
+}
+
 const adapter = createAdapter({
   id: "dacheng",
   manager: "大成基金",
   allowedHosts: ["dcfund.com.cn"],
+  focus: (text) => text,
+  parseAmount: parseDirectAmount,
   defaultSource: PRODUCT_URL,
   detailSource: PRODUCT_URL
 });

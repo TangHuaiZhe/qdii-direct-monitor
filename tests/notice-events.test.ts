@@ -46,7 +46,7 @@ test("event cache persists history and replaces a re-parsed source", () => {
 
 test("resume events do not inherit the prior numeric limit", () => {
   const result = reduceLimitEvents([event(), event({ action: "resume", amount: null, effectiveAt: "2026-09-02", sourceUrl: "https://www.gffunds.com.cn/resume.pdf" })]);
-  assert.equal(result.state.status, "open");
+  assert.equal(result.state.status, "unknown");
   assert.equal(result.state.limitAmount, null);
 });
 
@@ -118,7 +118,9 @@ test("timeline refuses an old event when the newest relevant notice failed", asy
       parseResource: async () => [] };
     const fund = { code: "270042", name: "广发纳指", manager: "广发基金", adapter: "gf", currency: "CNY", shareClass: "A" };
     const result = await updateNoticeTimeline({ adapter, fund, context, candidates: [{ manager: "广发基金", title: "新公告", url: "https://www.gffunds.com.cn/new.pdf", publishedAt: "2026-09-02", fundCodes: [], currencyScope: "CNY", shareClasses: [], eventHint: "unknown" }] });
-    assert.equal(result, null);
+    assert.equal(result.status, "unknown");
+    assert.equal(result.reliability.grade, "D");
+    assert.equal(result.source.url, "https://www.gffunds.com.cn/new.pdf");
     assert.ok(context.warnings.some((warning) => warning.includes("latest relevant notice")));
     assert.equal(context.noticeHealth.staleTimelines, 1);
     assert.deepEqual(context.noticeHealth.timelines[0], {
@@ -144,9 +146,31 @@ test("timeline marks the index unavailable when only cached events were checked"
     const adapter = { id: "gf", allowedHosts: ["gffunds.com.cn"], salesUrl: () => "https://www.gffunds.com.cn/fund" };
     const fund = { code: "270042", name: "广发纳指", manager: "广发基金", adapter: "gf", currency: "CNY", shareClass: "A" };
     const result = await updateNoticeTimeline({ adapter, fund, context, candidates: [], indexChecked: false });
-    assert.equal(result.status, "limited");
+    assert.equal(result.status, "unknown");
+    assert.equal(result.reliability.grade, "D");
     assert.equal(context.noticeHealth.timelines[0].status, "unavailable");
     assert.equal(context.noticeHealth.timelines[0].checkedAt, null);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a verified future change starts on its effective date in China", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "qdii-future-"));
+  try {
+    const url = "https://www.gffunds.com.cn/future.pdf";
+    const old = event();
+    const future = event({ amount: 5, effectiveAt: "2026-09-10", publishedAt: "2026-09-08", sourceUrl: url });
+    mergeEventCache(root, "gf", "270042", [old], "2026-09-01T00:00:00Z");
+    const adapter = { id: "gf", allowedHosts: ["gffunds.com.cn"], salesUrl: () => url,
+      parseResource: async () => [{ ...future, status: "limited", limitAmount: future.amount, effectiveDate: future.effectiveAt }] };
+    const fund = { code: "270042", currency: "CNY", shareClass: "A" };
+    const context = { observedAt: "2026-09-09T15:59:59Z", warnings: [], eventCacheDir: root,
+      fetchResource: async () => ({ bytes: Buffer.from(""), contentType: "text/html", finalUrl: url }) };
+    const candidates = [{ url, publishedAt: "2026-09-08", fundCodes: [], shareClasses: [], currencyScope: "CNY", eventHint: "unknown" }];
+    assert.equal((await updateNoticeTimeline({ adapter, fund, context, candidates })).limitAmount, 50);
+    context.observedAt = "2026-09-09T16:00:00Z";
+    assert.equal((await updateNoticeTimeline({ adapter, fund, context, candidates })).limitAmount, 5);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

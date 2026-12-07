@@ -5,15 +5,18 @@ import type { CollectorContext, Fund, LimitEvent, NoticeCandidate, NoticeHealth,
 const path = require("node:path");
 const { readJson, writeAtomic } = require("./store");
 
+const NOTICE_PARSER_VERSION = "policy-v2";
+const localDate = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit" });
+
 function emptyNoticeHealth(): NoticeHealth {
   return { candidatesDiscovered: 0, newNotices: 0, parsedNotices: 0, rejectedNotices: 0, conflicts: 0, cacheFallbacks: 0, staleTimelines: 0, timelines: [] };
 }
 
-function recordTimelineHealth(context: CollectorContext, adapter: string, fundCode: string, latestRelevantNotice: string | null, latestParsedEvent: string | null, indexChecked = true) {
+function recordTimelineHealth(context: CollectorContext, adapter: string, fundCode: string, latestRelevantNotice: string | null, latestParsedEvent: string | null, indexChecked = true, unresolved = false) {
   if (!context.noticeHealth) return;
   context.noticeHealth.timelines ||= [];
   context.noticeHealth.staleTimelines ||= 0;
-  const status = !indexChecked ? "unavailable" : (!latestParsedEvent ? "empty" : (latestRelevantNotice && latestParsedEvent < latestRelevantNotice ? "stale" : "current"));
+  const status = !indexChecked ? "unavailable" : (unresolved || (latestParsedEvent && latestRelevantNotice && latestParsedEvent < latestRelevantNotice) ? "stale" : (!latestParsedEvent ? "empty" : "current"));
   const item = { adapter, fundCode, latestRelevantNotice, latestParsedEvent, checkedAt: indexChecked ? context.observedAt : null, status } as const;
   const index = context.noticeHealth.timelines.findIndex((entry) => entry.adapter === adapter && entry.fundCode === fundCode);
   if (index >= 0) context.noticeHealth.timelines[index] = item;
@@ -31,7 +34,7 @@ function validateEvent(event: unknown): event is LimitEvent {
   const item = event as LimitEvent;
   if (!/^\d{6}$/.test(item.fundCode) || !/^20\d{2}-\d{2}-\d{2}$/.test(item.effectiveAt || "")) return false;
   if (!item.channel || item.channel.kind !== "direct" || !["web", "app", "counter", "all"].includes(item.channel.access)) return false;
-  if (!["set-limit", "suspend-all", "resume", "confirm-restriction"].includes(item.action)) return false;
+  if (!["set-limit", "suspend-all", "resume", "remove-limit", "confirm-restriction"].includes(item.action)) return false;
   return item.action !== "set-limit" || Boolean(Number.isFinite(item.amount) && Number(item.amount) > 0);
 }
 
@@ -52,7 +55,8 @@ function reduceLimitEvents(events: LimitEvent[]) {
   for (const event of valid) {
     if (event.action === "set-limit") state = { status: "limited", limitAmount: event.amount, event };
     else if (event.action === "suspend-all") state = { status: "suspended", limitAmount: null, event };
-    else if (event.action === "resume") state = { status: "open", limitAmount: null, event };
+    else if (event.action === "remove-limit") state = { status: "open", limitAmount: null, event };
+    else if (event.action === "resume") state = { status: "unknown", limitAmount: null, event };
     else if (state) state = { ...state, event };
     else state = { status: "unknown", limitAmount: null, event };
   }
@@ -107,47 +111,68 @@ async function updateNoticeTimeline(options: {
   const cachedUrls = new Set(readProcessedSources(context.eventCacheDir, adapter.id, fund.code));
   const freshEvents: LimitEvent[] = [];
   const processedSources: string[] = [];
-  for (const candidate of candidates) {
-    const cacheKey = candidate.cacheKey || candidate.url;
+  const unresolved: NoticeCandidate[] = [];
+  const applicable = candidates.filter((candidate) =>
+    (!candidate.fundCodes.length || candidate.fundCodes.includes(fund.code)) &&
+    (!candidate.shareClasses.length || candidate.shareClasses.includes(fund.shareClass || "")) &&
+    (!["CNY", "USD"].includes(candidate.currencyScope) || candidate.currencyScope === (fund.currency || "CNY")));
+  for (const candidate of applicable) {
+    const cacheKey = `${candidate.cacheKey || candidate.url}#${NOTICE_PARSER_VERSION}`;
     if (cachedUrls.has(cacheKey)) continue;
     if (context.noticeHealth) context.noticeHealth.newNotices += 1;
-    processedSources.push(cacheKey);
     try {
       const resource = options.fetchCandidate ? await options.fetchCandidate(candidate) : await context.fetchResource(candidate.url, { allowedHosts: adapter.allowedHosts, timeoutMs: context.timeoutMs });
-      const parsed = await adapter.parseResource(resource, fund, { kind: "notice", channel: { kind: "direct", access: "all" } }, context.observedAt);
-      const row = parsed.find((item) => item.status !== "unknown" && item.currency === (fund.currency || "CNY"));
+      const parsed: ObservationInput[] = await adapter.parseResource(resource, fund, { kind: "notice", channel: { kind: "direct", access: "all" } }, context.observedAt);
+      const row = parsed.find((item) => item.status !== "unknown" && item.fundCode === fund.code &&
+        item.shareClass === (fund.shareClass || "") && item.currency === (fund.currency || "CNY") && item.channel.kind === "direct");
       const action = candidate.eventHint === "confirm-restriction" ? "confirm-restriction" :
-        (row?.status === "limited" ? "set-limit" : (row?.status === "suspended" ? "suspend-all" : (row?.status === "open" ? "resume" : null)));
+        (row?.status === "limited" ? "set-limit" : (row?.status === "suspended" ? "suspend-all" : (row?.status === "open" && row.limitAmount == null ? "remove-limit" : null)));
       const effectiveAt = action === "confirm-restriction" ? candidate.publishedAt : row?.effectiveDate;
-      if (!row || !action || !effectiveAt) {
-        if (context.noticeHealth) context.noticeHealth.rejectedNotices += 1;
+      const event = row && action && effectiveAt ? { fundCode: fund.code, shareClass: fund.shareClass || null, currency: row.currency, channel: row.channel,
+        action, amount: action === "set-limit" ? row.limitAmount : null, effectiveAt,
+        publishedAt: candidate.publishedAt, sourceUrl: candidate.url, sourcePageUrl: candidate.pageUrl || null, sourceAdapter: adapter.id } : null;
+      if (validateEvent(event)) {
+        freshEvents.push(event);
+        processedSources.push(cacheKey);
+        if (context.noticeHealth) context.noticeHealth.parsedNotices += 1;
         continue;
       }
-      freshEvents.push({ fundCode: fund.code, shareClass: fund.shareClass || null, currency: row.currency, channel: row.channel as any,
-        action, amount: action === "set-limit" ? (row.limitAmount ?? null) : null, effectiveAt,
-        publishedAt: candidate.publishedAt, sourceUrl: candidate.url, sourcePageUrl: candidate.pageUrl || null, sourceAdapter: adapter.id });
-      if (context.noticeHealth) context.noticeHealth.parsedNotices += 1;
     } catch (error) {
-      if (context.noticeHealth) context.noticeHealth.rejectedNotices += 1;
       context.warnings.push(`${fund.code} ${adapter.id} notice failed: ${error.message}`);
     }
+    unresolved.push(candidate);
+    if (context.noticeHealth) context.noticeHealth.rejectedNotices += 1;
   }
   const applies = (event: LimitEvent) => event.currency === (fund.currency || "CNY") && (!event.shareClass || event.shareClass === (fund.shareClass || null));
   const cached = mergeEventCache(context.eventCacheDir, adapter.id, fund.code, freshEvents, context.observedAt, applies, processedSources);
-  const { state, conflict } = reduceLimitEvents(cached);
-  const latestCandidateDate = candidates.map((candidate) => candidate.publishedAt).filter((date): date is string => Boolean(date)).sort().at(-1) || null;
-  const latestParsedEvent = state?.event?.publishedAt || null;
-  recordTimelineHealth(context, adapter.id, fund.code, latestCandidateDate, latestParsedEvent, options.indexChecked !== false);
+  const today = localDate.format(new Date(context.observedAt));
+  const { state, conflict } = reduceLimitEvents(cached.filter((event) => event.effectiveAt <= today));
+  const latestFirst = (a: NoticeCandidate, b: NoticeCandidate) => String(b.publishedAt || "").localeCompare(String(a.publishedAt || ""));
+  const latest = [...applicable].sort(latestFirst)[0];
+  const latestUnresolved = unresolved.sort(latestFirst)[0];
+  const latestParsedEvent = cached.filter((event) => event.action !== "resume").map((event) => event.publishedAt).filter(Boolean).sort().at(-1) || null;
+  const activePublishedAt = state?.event?.publishedAt;
+  const pending = latestUnresolved && (!latestUnresolved.publishedAt || !activePublishedAt || latestUnresolved.publishedAt >= activePublishedAt);
+  recordTimelineHealth(context, adapter.id, fund.code, latest?.publishedAt || null, latestParsedEvent, options.indexChecked !== false, Boolean(pending || conflict));
+
   if (conflict) {
     if (context.noticeHealth) context.noticeHealth.conflicts += 1;
     context.warnings.push(`${fund.code} ${adapter.id} events: ${conflict}`);
-    return null;
+  }
+  if (pending) {
+    context.warnings.push(`${fund.code} ${adapter.id} events: latest relevant notice ${latestUnresolved.publishedAt || latestUnresolved.url} was not safely parsed`);
+  }
+  if (pending || conflict || state?.status === "unknown" || options.indexChecked === false) {
+    const source = pending ? latestUnresolved : latest;
+    const url = source?.url || state?.event?.sourceUrl || adapter.salesUrl(fund);
+    return { fundCode: fund.code, fundName: fund.name, manager: fund.manager, index: fund.index || "nasdaq100",
+      strategy: fund.strategy || "unknown", currency: fund.currency || "CNY", shareClass: fund.shareClass || "",
+      channel: state?.event?.channel || { kind: "direct", access: "all" }, status: "unknown", limitAmount: null,
+      observedAt: context.observedAt, salesUrl: adapter.salesUrl(fund),
+      source: url ? { url, pageUrl: source?.pageUrl, kind: "notice-pending", adapter: adapter.id } : null,
+      reliability: { grade: "D", reason: "current official notice policy could not be verified" } };
   }
   if (!state) return null;
-  if (latestCandidateDate && String(state.event.publishedAt || "") < latestCandidateDate) {
-    context.warnings.push(`${fund.code} ${adapter.id} events: latest relevant notice ${latestCandidateDate} was not safely parsed`);
-    return null;
-  }
   const event = state.event;
   return { fundCode: fund.code, fundName: fund.name, manager: fund.manager, index: fund.index || "nasdaq100", strategy: fund.strategy || "unknown",
     currency: event.currency, shareClass: fund.shareClass || "", channel: event.channel, status: state.status, limitAmount: state.limitAmount,

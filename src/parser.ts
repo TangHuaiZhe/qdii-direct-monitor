@@ -84,6 +84,31 @@ function parseAmount(text) {
   return null;
 }
 
+function parseScopedNoticeLimit(text, fund) {
+  const value = normalizeExtractedText(text).replace(/\s+/g, "");
+  const sections = [...value.matchAll(/本基金((?:[A-Z]类(?:人民币|美元)?(?:份额?)?[、和及与]?)+)调整投资者单日([^。；]*)/g)];
+  if (!sections.length) return undefined;
+
+  const currency = fund.currency || "CNY";
+  const unit = currency === "USD" ? "美元" : "人民币";
+  const amounts = new Set<number>();
+  for (const [, shares, terms] of sections) {
+    const classes = shares.split(/[、和及与]/).map((share) => share.match(/^([A-Z])类/)?.[1]);
+    const currencies = new Set(shares.match(/人民币|美元/g));
+    if (!classes.includes(fund.shareClass) || currencies.size !== 1 || !currencies.has(unit)) continue;
+    const limit = terms.match(/业务限额为([\d,]+(?:\.\d+)?)(万?)(人民币元|美元|元)(?=$|[,，])/);
+    if (!limit || (limit[3] === "美元") !== (currency === "USD")) return null;
+    amounts.add(Number(limit[1].replace(/,/g, "")) * (limit[2] ? 10000 : 1));
+  }
+  const [amount] = amounts;
+  const effectiveDate = parseEffectiveDate(text);
+  return amounts.size === 1 && Number.isFinite(amount) && amount > 0 && effectiveDate ? { amount, currency, effectiveDate } : null;
+}
+
+function explicitlyUnlimited(text) {
+  return /申购(?:金额)?(?:不设上限|不设限额|无上限|不限额)|(?<!不|未|拟|暂不|尚未)(?:取消|解除)(?:本基金)?(?:大额)?申购(?:业务)?(?:的)?(?:金额限制|限额|限制)/.test(normalizeExtractedText(text));
+}
+
 function parseLimitEvent(text, fund) {
   const value = normalizeExtractedText(text);
   const shareAmount = fund ? parseShareAmount(value, fund) : null;
@@ -109,7 +134,7 @@ function parseLimitEvent(text, fund) {
 
 function parseEffectiveDate(text) {
   const value = normalizeExtractedText(text).replace(/\s+/g, "");
-  const matches = [...value.matchAll(/(?:(?:暂停|恢复)大额申购[^年月日]{0,50}?起始日|自)(20\d{2})年(\d{1,2})月(\d{1,2})日/g)];
+  const matches = [...value.matchAll(/(?:(?:调整|暂停|恢复)(?:大额)?申购[^年月日]{0,50}?(?:起始日|日)[:：]?|自)(20\d{2})年(\d{1,2})月(\d{1,2})日/g)];
   const fallback = value.match(/公告送出日期[:：]?(20\d{2})年(\d{1,2})月(\d{1,2})日/);
   const dates = (matches.length ? matches : (fallback ? [fallback] : [])).map((match) =>
     `${match[1]}-${match[2].padStart(2, "0")}-${match[3].padStart(2, "0")}`);
@@ -205,4 +230,4 @@ function extractPdfLinks(html, baseUrl) {
   return [...new Set(links)].slice(0, 2);
 }
 
-module.exports = { clean, extractMentionedCodes, extractPdfLinks, extractRelevantLinks, focusText, htmlToText, inferChannels, normalizeExtractedText, parseAmount, parseEffectiveDate, parseLimitEvent, parseShareAmount, parseStatus, pdfItemsToText, resourceToHtml, resourceToText };
+module.exports = { clean, explicitlyUnlimited, extractMentionedCodes, extractPdfLinks, extractRelevantLinks, focusText, htmlToText, inferChannels, normalizeExtractedText, parseAmount, parseEffectiveDate, parseLimitEvent, parseScopedNoticeLimit, parseShareAmount, parseStatus, pdfItemsToText, resourceToHtml, resourceToText };

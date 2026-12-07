@@ -24,6 +24,13 @@ function effectiveTime(value) {
 }
 
 function prefersEvidence(row: Observation, prior: Observation): boolean {
+  const pending = (item: Observation) => item.status === "unknown" && item.source?.kind === "notice-pending";
+  if (pending(row) !== pending(prior)) {
+    // A separate, verified live status endpoint can still establish the current policy.
+    const other = pending(row) ? prior : row;
+    const verifiedLiveStatus = other.source?.kind === "current-status" && other.reliability.grade === "A";
+    return pending(row) !== verifiedLiveStatus;
+  }
   const gradeDifference = GRADE[row.reliability.grade] - GRADE[prior.reliability.grade];
   const rowTime = effectiveTime(row.effectiveDate);
   const priorTime = effectiveTime(prior.effectiveDate);
@@ -245,7 +252,7 @@ async function run(config: MonitorConfig, options: { observedAt?: string; fetchR
     warnings,
     noticePages: noticePageUrls(enabledFunds),
     health: {
-      status: rows.some((r) => r.reliability.grade !== "D") && noticeHealth.staleTimelines === 0 ? "ok" : "degraded",
+      status: rows.some((r) => r.reliability.grade !== "D") && noticeHealth.staleTimelines === 0 && !noticeHealth.timelines.some((entry) => entry.status === "unavailable") ? "ok" : "degraded",
       staleNoticeTimelines: noticeHealth.staleTimelines,
       exchange: exchangeHealth
     },

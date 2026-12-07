@@ -54,7 +54,7 @@ export interface OfficialSource {
   channels?: DirectChannel[];
 }
 
-export type LimitEventAction = "set-limit" | "suspend-all" | "resume" | "confirm-restriction";
+export type LimitEventAction = "set-limit" | "suspend-all" | "resume" | "remove-limit" | "confirm-restriction";
 
 export interface NoticeCandidate {
   manager: string;

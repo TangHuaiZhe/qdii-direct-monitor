@@ -3,7 +3,7 @@
 import type { CollectorContext, DirectChannel, Fund, FundStatus, ObservationInput, OfficialSource, Resource } from "../types";
 
 const { fetchResource } = require("../http");
-const { extractMentionedCodes, extractPdfLinks, extractRelevantLinks, focusText, inferChannels, parseEffectiveDate, parseLimitEvent, parseStatus, resourceToHtml, resourceToText } = require("../parser");
+const { explicitlyUnlimited, extractMentionedCodes, extractPdfLinks, extractRelevantLinks, focusText, inferChannels, parseEffectiveDate, parseLimitEvent, parseScopedNoticeLimit, parseStatus, resourceToHtml, resourceToText } = require("../parser");
 
 class OfficialDirectAdapter {
   id: string;
@@ -27,20 +27,32 @@ class OfficialDirectAdapter {
     const text = this.focus ? this.focus(fullText, fund) : focusText(fullText, fund);
     const mentionedCodes = source.kind === "notice" ? extractMentionedCodes(fullText) : [];
     const appliesToFund = !mentionedCodes.length || mentionedCodes.includes(fund.code);
-    const event = appliesToFund && !this.parseAmount ? parseLimitEvent(text, fund) : null;
+    const scoped = appliesToFund && source.kind === "notice" && !this.parseAmount ? parseScopedNoticeLimit(fullText, fund) : undefined;
+    const event = appliesToFund && !this.parseAmount
+      ? (scoped === undefined ? parseLimitEvent(text, fund) : (mentionedCodes.includes(fund.code) ? scoped : null))
+      : null;
     const amount = appliesToFund ? (this.parseAmount ? this.parseAmount(text, fund) : event) : null;
     const inferredChannels = inferChannels(text);
     let channels = (source.channels || (source.channel ? [source.channel] : inferredChannels.filter((channel) => channel.kind === "direct"))) as DirectChannel[];
     if (!channels.length) channels = [{ kind: "direct", access: "all" }];
-    let status: FundStatus = this.parseStatus ? this.parseStatus(text, fund) : parseStatus(text);
-    if (!appliesToFund) status = "unknown";
-    if (status === "unknown" && amount) status = "limited";
-    if (status === "limited" && !amount) status = "unknown";
+    const statusOnPage: FundStatus = this.parseStatus ? this.parseStatus(text, fund) : parseStatus(text);
+    // Generic notice parsing cannot assign a dealer-only clause to a direct entry.
+    const unboundAgencyScope = source.kind === "notice" && !this.parseAmount &&
+      /代销渠道|代销机构|非直销|其他销售渠道/.test(fullText.replace(/\s+/g, ""));
+    const validAmount = amount?.currency === (fund.currency || "CNY") && Number.isFinite(amount.amount) && amount.amount > 0;
+    const noLimit = scoped === undefined && !amount && explicitlyUnlimited(text);
+    let status: FundStatus = "unknown";
+    if (appliesToFund && !unboundAgencyScope) {
+      if (statusOnPage === "suspended" || statusOnPage === "unavailable") status = statusOnPage;
+      else if (validAmount) status = "limited";
+      else if (statusOnPage !== "limited" && noLimit) status = "open";
+      else if (statusOnPage === "open" && this.parseStatus && source.kind !== "notice" && !amount) status = "open";
+    }
     const explicitChannel = Boolean(source.channels || source.channel || inferredChannels.some((channel) => channel.kind === "direct"));
     const grade = ["product", "current-status"].includes(source.kind) && explicitChannel ? "A" : (explicitChannel ? "B" : "C");
     return channels.map((channel): ObservationInput => ({
-      fundCode: fund.code, fundName: fund.name, manager: fund.manager, index: fund.index || "nasdaq100", strategy: fund.strategy || "unknown", currency: amount?.currency || fund.currency || "CNY",
-      shareClass: fund.shareClass || "", channel, status, limitAmount: amount?.amount || null,
+      fundCode: fund.code, fundName: fund.name, manager: fund.manager, index: fund.index || "nasdaq100", strategy: fund.strategy || "unknown", currency: fund.currency || "CNY",
+      shareClass: fund.shareClass || "", channel, status, limitAmount: status === "limited" ? amount.amount : null,
       accountBasis: "single-fund-account-daily-cumulative", observedAt, effectiveDate: source.effectiveDate || event?.effectiveDate || parseEffectiveDate(fullText),
       salesUrl: this.salesUrl(fund),
       source: { url: resource.finalUrl, kind: source.kind || "notice", adapter: this.id },

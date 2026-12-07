@@ -54,10 +54,14 @@ function amountMarkup(row) {
   return `<span class="amount">${escapeHtml(value)}<small>${escapeHtml(row.currency === "USD" ? "美元" : "元")}</small></span>`;
 }
 
+function channelStatusLabel(row) {
+  return row?.status === "unknown" && row.source?.kind === "notice-pending" ? "待核验" : statusLabel(row?.status || "unknown");
+}
+
 function statusMarkup(row) {
   const status = row?.status || "unknown";
   const note = status === "unknown" ? "未核验，不代表可申购" : statusLabel(status);
-  return `<span class="channel-status status-${escapeHtml(status)}" title="${escapeHtml(note)}">${escapeHtml(statusLabel(status))}</span>`;
+  return `<span class="channel-status status-${escapeHtml(status)}" title="${escapeHtml(note)}">${escapeHtml(channelStatusLabel(row))}</span>`;
 }
 
 function gradeMarkup(reliability) {
@@ -626,7 +630,7 @@ function renderFundHtmlWithoutHoldings(payload, code, baseUrl = "https://tanghua
     const evidenceLink = row.channel.kind === "direct" && sameAsSales
       ? safeSourceLink(row.source, "证据", true, false)
       : sameAsSales ? "" : safeSourceLink(row.source, "证据", row.channel.kind === "direct");
-    return `<tr><td>${escapeHtml(row.channel.kind === "direct" ? "直销" : "代销")}</td><td>${escapeHtml(channelLabel(row.channel))}</td><td>${escapeHtml(statusLabel(row.status))}</td><td>${escapeHtml(amountLabel(row))}</td><td><span class="grade grade-${escapeHtml(row.reliability?.grade || "D")}">${escapeHtml(row.reliability?.grade || "D")}</span>${evidenceLink}${isDetailSource ? salesDetailLink(row) : ""}</td></tr>`;
+    return `<tr><td>${escapeHtml(row.channel.kind === "direct" ? "直销" : "代销")}</td><td>${escapeHtml(channelLabel(row.channel))}</td><td>${escapeHtml(channelStatusLabel(row))}</td><td>${escapeHtml(amountLabel(row))}</td><td><span class="grade grade-${escapeHtml(row.reliability?.grade || "D")}">${escapeHtml(row.reliability?.grade || "D")}</span>${evidenceLink}${isDetailSource ? salesDetailLink(row) : ""}</td></tr>`;
   }).join("");
   const directSources = [...new Map<string, any>(rows.filter((row) => row.channel.kind === "direct" && row.reliability?.grade !== "D" && row.source?.url).map((row) => [row.source.url, row.source])).values()];
   const noticePageUrl = directDetail?.source?.pageUrl || directSources.find((source) => source.pageUrl)?.pageUrl || payload.noticePages?.[code] || "";
