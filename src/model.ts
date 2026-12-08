@@ -128,6 +128,10 @@ function buildSnapshot(
   };
 }
 
+function looseChannelId(row) {
+  return [row.fundCode, row.currency, row.shareClass || "", row.channel.kind, row.accountBasis || ""].join("|");
+}
+
 function compareSnapshots(before: Snapshot | null, after: Snapshot): SnapshotChange[] {
   if (!before || !before.byKey) return [];
   const changes: SnapshotChange[] = [];
@@ -144,7 +148,19 @@ function compareSnapshots(before: Snapshot | null, after: Snapshot): SnapshotCha
   for (const [key, prior] of Object.entries(before.byKey)) {
     if (!after.byKey[key]) changes.push({ type: "channel-removed", key, before: prior, after: null });
   }
-  return changes.sort((a, b) => a.key.localeCompare(b.key));
+  // A degraded (D) row carries no trustworthy channel identity: an unknown row keyed
+  // direct/all and a recovered row keyed direct/web are the same sales channel. Reporting
+  // them as "channel removed" + "channel added" is noise created by the failed run itself.
+  const removed = changes.filter((change) => change.type === "channel-removed");
+  const added = changes.filter((change) => change.type === "channel-added");
+  const suppressed = new Set<SnapshotChange>();
+  for (const removal of removed) {
+    const mate = added.find((change) => !suppressed.has(change) &&
+      looseChannelId(change.after) === looseChannelId(removal.before) &&
+      (change.after.reliability?.grade === "D" || removal.before.reliability?.grade === "D"));
+    if (mate) { suppressed.add(removal); suppressed.add(mate); }
+  }
+  return changes.filter((change) => !suppressed.has(change)).sort((a, b) => a.key.localeCompare(b.key));
 }
 
 export { buildSnapshot, channelKey, compareSnapshots, normalizeObservation, normalizeQuote, observationKey };

@@ -303,3 +303,20 @@ test("a D-grade quote with no prior baseline stays an explicit unknown", async (
   assert.equal(result.schemaVersion, 4);
   assert.deepEqual(result.closeByDate, {});
 });
+
+test("a recovered run does not report the degraded channel key as add + remove", () => {
+  const base = { fundCode: "019524", fundName: "x", manager: "x", currency: "CNY", shareClass: "A", accountBasis: "single-fund-account-daily-cumulative" };
+  const degraded = { ...base, channel: { kind: "direct", access: "all" }, status: "unknown", limitAmount: null, observedAt: "a", reliability: { grade: "D", reason: "failed" } };
+  const trusted = { ...base, channel: { kind: "direct", access: "web" }, status: "limited", limitAmount: 5, observedAt: "b", reliability: { grade: "A", reason: "official" } };
+  const before = buildSnapshot("a", [degraded]);
+  const after = buildSnapshot("b", [trusted]);
+  assert.deepEqual(compareSnapshots(before, after), []);
+});
+
+test("a genuinely new trusted channel is still reported as added", () => {
+  const base = { fundCode: "019524", fundName: "x", manager: "x", currency: "CNY", shareClass: "A", accountBasis: "single-fund-account-daily-cumulative" };
+  const web = { ...base, channel: { kind: "direct", access: "web" }, status: "limited", limitAmount: 5, observedAt: "a", reliability: { grade: "A", reason: "official" } };
+  const app = { ...base, channel: { kind: "direct", access: "app" }, status: "limited", limitAmount: 5, observedAt: "b", reliability: { grade: "A", reason: "official" } };
+  const changes = compareSnapshots(buildSnapshot("a", [web]), buildSnapshot("b", [web, app]));
+  assert.deepEqual(changes.map((change) => change.type), ["channel-added"]);
+});
