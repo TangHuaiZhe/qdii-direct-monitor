@@ -476,6 +476,15 @@ function onsitePayload(overrides = {}) {
   });
 }
 
+test("uses the same manager mark for onsite and OTC fund names", () => {
+  const source = onsitePayload();
+  source.rows[0] = { ...source.rows[0], manager: "博时基金" };
+  const html = renderHtml(source);
+  const otcMark = html.match(/class="fund-column"><div class="fund-cell">(<span class="index-chip manager-tone-\d" aria-hidden="true">博<\/span>)/)?.[1];
+  assert.ok(otcMark);
+  assert.ok(html.includes(`<td class="onsite-cell-fund" data-label="名称"><div class="fund-cell">${otcMark}<div class="fund-body"><strong class="onsite-name">标普500ETF博时</strong>`));
+});
+
 test("renders onsite and OTC funds in separate accessible tabs", () => {
   const html = renderHtml(onsitePayload());
   assert.match(html, /id="otc-tab"[^>]*role="tab"[^>]*aria-selected="true"[^>]*aria-controls="otc-tab-panel"/);
