@@ -133,10 +133,15 @@ export interface Observation {
   source: EvidenceSource | null;
   reliability: Reliability;
   notes: string[];
+  /**
+   * Set when this run's fetch failed and the row shows the last trusted value instead.
+   * Carried rows keep the earlier observedAt/source so the page can label them as stale.
+   */
+  carriedForward?: boolean;
 }
 
-export type ObservationInput = Omit<Observation, "key" | "accountBasis" | "effectiveDate" | "salesUrl" | "source" | "notes"> &
-  Partial<Pick<Observation, "accountBasis" | "effectiveDate" | "salesUrl" | "source" | "notes">>;
+export type ObservationInput = Omit<Observation, "key" | "accountBasis" | "effectiveDate" | "salesUrl" | "source" | "notes" | "carriedForward"> &
+  Partial<Pick<Observation, "accountBasis" | "effectiveDate" | "salesUrl" | "source" | "notes" | "carriedForward">>;
 
 export interface FeeObservation {
   fundCode: string;

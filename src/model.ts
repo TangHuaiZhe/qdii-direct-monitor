@@ -40,7 +40,8 @@ function normalizeObservation(input: unknown): Observation {
     channel: candidate.channel, status: candidate.status as FundStatus, limitAmount: candidate.status === "limited" ? Number(candidate.limitAmount) : null,
     accountBasis: candidate.accountBasis || "single-fund-account-daily-cumulative", observedAt: candidate.observedAt || new Date().toISOString(),
     effectiveDate: candidate.effectiveDate || null, salesUrl: candidate.salesUrl || null, source: candidate.source || null,
-    reliability: candidate.reliability, notes: candidate.notes || []
+    reliability: candidate.reliability, notes: candidate.notes || [],
+    ...(candidate.carriedForward ? { carriedForward: true } : {})
   };
   row.key = observationKey(row);
   return row;

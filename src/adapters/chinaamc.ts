@@ -13,12 +13,15 @@ function discoverNoticeCandidates(html, baseUrl) {
   let match;
   while ((match = pattern.exec(String(html || "")))) {
     const title = htmlToText(match[2]).replace(/\s+/g, " ").trim();
-    if (!/(调整申购|限制申购|暂停申购|恢复申购|申购.*上限)/.test(title)) continue;
+    // ChinaAMC often puts the fund name between the verb and "申购业务"
+    // ("关于…暂停华夏标普500…人民币申购业务的公告"), so a literal "暂停申购" filter misses
+    // the newest notice. Accept "<verb> … 申购" within one title instead.
+    if (!/(?:(?:调整|限制|暂停|恢复)[^。]{0,60}?申购|申购[^。]{0,20}?上限)/.test(title)) continue;
     if (/(节假日|非港股通|境外主要投资场所)/.test(title)) continue;
     const url = new URL(match[1], baseUrl).toString();
     candidates.push({ manager: "华夏基金", title, url, cacheKey: `${url}#pdf-attachment-v2`, publishedAt: match[3], fundCodes: [],
       currencyScope: /美元/.test(title) ? "USD" : (/人民币/.test(title) ? "CNY" : "all"), shareClasses: [],
-      eventHint: /恢复申购/.test(title) ? "resume" : (/暂停申购/.test(title) && !/大额/.test(title) ? "suspend-all" : "unknown") });
+      eventHint: /恢复[^。]{0,60}?申购/.test(title) ? "resume" : (/暂停[^。]{0,60}?申购/.test(title) && !/大额/.test(title) ? "suspend-all" : "unknown") });
   }
   return candidates.slice(0, 12);
 }

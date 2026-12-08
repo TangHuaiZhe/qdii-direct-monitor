@@ -104,9 +104,25 @@ function stableSnapshot(
 ): Snapshot {
   const fresh = buildSnapshot(observedAt, rows, fees, holdings, quotes, closeByDate);
   if (!before?.byKey) return fresh;
+  // A failed fetch must not erase a trusted amount only because the adapter reported a
+  // different channel access this run (e.g. direct/web -> direct/all after falling back to
+  // salesUrl). Index the trusted rows by fund/share-class/channel kind so one unambiguous
+  // prior row can still be carried forward.
+  const trustedByFundChannel: Record<string, Observation[]> = {};
+  for (const prior of before.rows || []) {
+    if (prior.reliability?.grade === "D") continue;
+    const looseKey = [prior.fundCode, prior.currency, prior.shareClass || "", prior.channel.kind, prior.accountBasis].join("|");
+    (trustedByFundChannel[looseKey] ||= []).push(prior);
+  }
   const stableRows = fresh.rows.map((row) => {
+    if (row.reliability.grade !== "D") return row;
     const prior = before.byKey[row.key];
-    return row.reliability.grade === "D" && prior && prior.reliability?.grade !== "D" ? prior : row;
+    if (prior && prior.reliability?.grade !== "D") return { ...prior, carriedForward: true };
+    if (row.channel.kind !== "direct") return row;
+    const candidates = trustedByFundChannel[[row.fundCode, row.currency, row.shareClass || "", row.channel.kind, row.accountBasis].join("|")] || [];
+    // Two trusted direct rows (for example web + app) make the fallback ambiguous:
+    // keep the explicit unknown instead of guessing which quota applies.
+    return candidates.length === 1 ? { ...candidates[0], carriedForward: true } : row;
   });
   const stableFees = fees.map((fee) => {
     const prior = before.feesByFund?.[fee.fundCode];
@@ -241,7 +257,7 @@ async function run(config: MonitorConfig, options: { observedAt?: string; fetchR
   const payload: any = {
     schemaVersion: 4,
     observedAt,
-    rows,
+    rows: snapshot.rows,
     fees,
     holdings,
     quotes,
@@ -259,11 +275,10 @@ async function run(config: MonitorConfig, options: { observedAt?: string; fetchR
     noticeHealth,
     snapshot
   };
-  const held = rows.filter((row) => {
-    const prior = before?.byKey?.[row.key];
-    return row.reliability.grade === "D" && prior && prior.reliability?.grade !== "D";
-  }).length;
-  if (held) warnings.push(`${held} degraded observation(s) did not overwrite the last trusted comparison baseline`);
+  // Count what the page actually shows as carried, not only exact-key hits: a failed run may
+  // match the prior trusted row through a different channel access.
+  const held = snapshot.rows.filter((row) => row.carriedForward === true).length;
+  if (held) warnings.push(`${held} degraded observation(s) kept the last trusted value instead of showing unknown`);
   const heldFees = fetchedFees.filter((fee) => fee.reliability?.grade === "D" && before?.feesByFund?.[fee.fundCode]?.reliability?.grade !== "D").length;
   if (heldFees) warnings.push(`${heldFees} degraded fee record(s) reused the last trusted fee snapshot`);
   const heldHoldings = fetchedHoldings.filter((item) => item.reliability?.grade === "D" && before?.holdingsByFund?.[item.fundCode]?.reliability?.grade !== "D").length;

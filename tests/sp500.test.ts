@@ -46,3 +46,32 @@ test("carried-forward onsite quote picks up a new OTC link without refreshing it
   assert.equal(after.quotes[0].observedAt, "2026-11-09T07:00:00Z");
   assert.equal(after.quotes[0].carriedForward, true);
 });
+
+test("ChinaAMC wrapped suspension titles are discovered as the newest notice", () => {
+  const html = `<div class="li middle-box"><div class="middle-cont"><div class="div">
+      <div class="item"><a href="../c/2026-08-07/998920.shtml"> 关于在基金管理人直销电子交易平台暂停华夏标普500交易型开放式指数证券投资基金发起式联接基金（QDII）人民币申购业务的公告</a></div>
+      <div class="item">2026-08-07</div>
+    </div></div></div>`;
+  const candidates = chinaamc.discoverNoticeCandidates(html, "https://fund.chinaamc.com/product/publishGgList.do?fundcode=018064");
+  assert.equal(candidates.length, 1);
+  assert.equal(candidates[0].publishedAt, "2026-08-07");
+  assert.equal(candidates[0].currencyScope, "CNY");
+  assert.equal(candidates[0].eventHint, "suspend-all");
+});
+
+test("ChinaAMC S&P 500 direct suspension resolves instead of staying unknown", async () => {
+  const fund = config.funds.find((item) => item.code === "018064");
+  const listUrl = fund.officialSources[0].url;
+  const list = '<div class="item"><a href="/c/2026-08-07/998920.shtml">关于在基金管理人直销电子交易平台暂停华夏标普500交易型开放式指数证券投资基金发起式联接基金（QDII）人民币申购业务的公告</a></div><div class="item">2026-08-07</div>';
+  const notice = "关于在基金管理人直销电子交易平台暂停华夏标普500交易型开放式指数证券投资基金发起式联接基金（QDII）人民币申购业务的公告 公告送出日期：2026年8月7日 暂停申购起始日 2026年8月10日 涉及基金份额类别的交易代码 018064 018065 注：本次仅涉及在本公司直销电子交易平台暂停申购业务。";
+  const context = {
+    observedAt: "2026-12-08T00:00:00Z", warnings: [], timeoutMs: 10, eventCacheDir: null, noticeHealth: undefined,
+    fetchResource: async (url) => ({ bytes: Buffer.from(url === listUrl ? list : notice), contentType: "text/html", finalUrl: url })
+  };
+  const rows = await chinaamc.collect(fund, context);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].status, "suspended");
+  assert.equal(rows[0].limitAmount, null);
+  assert.equal(rows[0].effectiveDate, "2026-08-10");
+  assert.equal(rows[0].reliability.grade, "B");
+});

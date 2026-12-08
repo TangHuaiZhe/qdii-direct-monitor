@@ -88,6 +88,41 @@ test("a first-seen D-grade channel remains in the baseline as unknown", () => {
   assert.equal(after.rows[0].status, "unknown");
 });
 
+test("a failed run keeps the trusted direct row when only the channel access changed", () => {
+  // Regression for 019524 on 2026-12-08: 02:25 stored direct/web 5 CNY (A), then the 11:48
+  // fallback reported direct/all unknown (D). Keying carry-forward on the exact channel threw
+  // the trusted amount away and produced a fake "channel removed + channel added" change pair.
+  const trusted = { fundCode: "019524", fundName: "x", manager: "x", currency: "CNY", shareClass: "A", channel: { kind: "direct", access: "web" }, status: "limited", limitAmount: 5, observedAt: "a", reliability: { grade: "A", reason: "official" } };
+  const before = buildSnapshot("a", [trusted]);
+  const failed = { ...trusted, channel: { kind: "direct", access: "all" }, status: "unknown", limitAmount: null, observedAt: "b", reliability: { grade: "D", reason: "official source unavailable or not parseable" } };
+  const after = stableSnapshot("b", [failed], before);
+  assert.equal(after.rows.length, 1);
+  assert.equal(after.rows[0].status, "limited");
+  assert.equal(after.rows[0].limitAmount, 5);
+  assert.equal(after.rows[0].carriedForward, true);
+  assert.deepEqual(compareSnapshots(before, after), []);
+});
+
+test("an ambiguous direct fallback keeps the explicit unknown instead of picking a quota", () => {
+  const web = { fundCode: "019524", fundName: "x", manager: "x", currency: "CNY", shareClass: "A", channel: { kind: "direct", access: "web" }, status: "limited", limitAmount: 5, observedAt: "a", reliability: { grade: "A", reason: "official" } };
+  const app = { ...web, channel: { kind: "direct", access: "app" }, limitAmount: 10 };
+  const before = buildSnapshot("a", [web, app]);
+  const failed = { ...web, channel: { kind: "direct", access: "all" }, status: "unknown", limitAmount: null, observedAt: "b", reliability: { grade: "D", reason: "failed" } };
+  const after = stableSnapshot("b", [failed], before);
+  const row = after.rows.find((item) => item.channel.access === "all");
+  assert.equal(row.status, "unknown");
+  assert.equal(row.carriedForward, undefined);
+});
+
+test("a failed agency fetch never borrows another agency channel's quota", () => {
+  const eastmoney = { fundCode: "019524", fundName: "x", manager: "x", currency: "CNY", shareClass: "A", channel: { kind: "agency", access: "eastmoney", name: "天天基金" }, status: "limited", limitAmount: 5, observedAt: "a", reliability: { grade: "B", reason: "current public agency sales page" } };
+  const before = buildSnapshot("a", [eastmoney]);
+  const failedBank = { ...eastmoney, channel: { kind: "agency", access: "bank", name: "某银行" }, status: "unknown", limitAmount: null, observedAt: "b", reliability: { grade: "D", reason: "failed" } };
+  const after = stableSnapshot("b", [failedBank], before);
+  assert.equal(after.rows[0].status, "unknown");
+  assert.equal(after.rows[0].carriedForward, undefined);
+});
+
 test("D-grade fee failure reuses the last trusted fee snapshot", () => {
   const baseRow = { fundCode: "040046", fundName: "x", manager: "x", currency: "CNY", channel: { kind: "direct", access: "web" }, status: "limited", limitAmount: 100, observedAt: "a", reliability: { grade: "A", reason: "official" } };
   const trustedFee = { fundCode: "040046", annualRate: 0.8, reliability: { grade: "B", reason: "public" } };

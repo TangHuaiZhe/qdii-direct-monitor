@@ -663,3 +663,21 @@ test("injects Clarity on every public page and Umami only when configured", () =
     if (saved.src === undefined) delete process.env.UMAMI_SCRIPT_URL; else process.env.UMAMI_SCRIPT_URL = saved.src;
   }
 });
+
+test("carried rows are labelled as reused values instead of looking current", () => {
+  const row = { ...payload().rows[0], carriedForward: true, observedAt: "2026-08-29T02:25:34.701Z" };
+  const html = renderHtml(payload({ rows: [row] }));
+  assert.match(html, /class="row-carry" title="本次未抓到可信数据，沿用上次可信值；原始抓取时间/);
+  assert.match(html, /沿用 08\/29/);
+  assert.match(renderFundHtml(payload({ rows: [row] }), "040046"), /沿用 08\/29 可信值/);
+});
+
+test("identical direct and agency limits are marked as one shared cap", () => {
+  const direct = { ...payload().rows[0], channel: { kind: "direct", access: "all" }, limitAmount: 5 };
+  const agency = { ...payload().rows[0], channel: { kind: "agency", access: "eastmoney", name: "天天基金" }, limitAmount: 5, reliability: { grade: "B", reason: "current public agency sales page" } };
+  const marked = renderHtml(payload({ rows: [direct, agency] }));
+  assert.match(marked, /class="cap-note" title="直销与代销页展示的是同一基金层面单日单账户累计上限，不能相加">同一上限/);
+  assert.equal(marked.match(/class="cap-note"/g).length, 1);
+  const different = { ...agency, limitAmount: 10 };
+  assert.doesNotMatch(renderHtml(payload({ rows: [direct, different] })), /class="cap-note"/);
+});
