@@ -194,6 +194,41 @@ test("Wanjia channel-split notice shape changes fail closed", async () => {
   assert.equal(rows[0].reliability.grade, "D");
 });
 
+test("Wanjia all-channel wording binds the direct entry to the same amount", async () => {
+  const text = "公告送出日期：2026年12月11日 下属分级基金的交易代码 019441 019442 031256 下属分级基金的限制申购（含定期定额投资）金额（单位：人民币元）5 5 - 决定自2026年12月11日起，A类份额和C类份额全渠道（本公司直销和代销渠道）单日单个基金账户单笔或多笔申购（含定期定额投资）累计金额限制调整为5元（不含5元）（A类、C类份额不合并计算）。";
+  const context = { observedAt: "2026-12-11T02:00:00Z", warnings: [], timeoutMs: 10,
+    fetchResource: async (url) => ({ bytes: Buffer.from(text), contentType: "text/html", finalUrl: url }) };
+  for (const [code, shareClass] of [["019441", "A"], ["019442", "C"]]) {
+    const rows = await wanjia.collect({ code, name: `万家纳指${shareClass}`, manager: "万家基金", currency: "CNY", shareClass,
+      officialSources: [{ url: "https://www.wjasset.com/x", kind: "notice" }] }, context);
+    assert.equal(rows[0].status, "limited");
+    assert.equal(rows[0].limitAmount, 5);
+    assert.equal(rows[0].effectiveDate, "2026-12-11");
+    assert.equal(rows[0].channel.kind, "direct");
+  }
+});
+
+test("Wanjia prefers an explicit direct amount over the all-channel clause", async () => {
+  const text = "019441 019442 下属分级基金的限制申购金额（单位：人民币元）5 5 暂停大额申购 全渠道（本公司直销和代销渠道）说明；代销渠道单日单个基金账户累计金额限制调整为5元；本公司直销渠道单日单个基金账户累计金额限制仍为100元（A类、C类份额分别计算）。";
+  const context = { observedAt: "2026-10-21T00:00:00Z", warnings: [], timeoutMs: 10,
+    fetchResource: async (url) => ({ bytes: Buffer.from(text), contentType: "text/html", finalUrl: url }) };
+  const rows = await wanjia.collect({ code: "019441", name: "万家纳指A", manager: "万家基金", currency: "CNY", shareClass: "A",
+    officialSources: [{ url: "https://www.wjasset.com/x", kind: "notice" }] }, context);
+  assert.equal(rows[0].status, "limited");
+  assert.equal(rows[0].limitAmount, 100);
+});
+
+test("Wanjia does not turn an agency-only amount into a direct all-channel limit", async () => {
+  const text = "019441 下属分级基金的限制申购金额（单位：人民币元）5 暂停大额申购 代销渠道单日单个基金账户累计金额限制调整为5元，全渠道暂停大额申购。";
+  const context = { observedAt: "2026-12-11T00:00:00Z", warnings: [], timeoutMs: 10,
+    fetchResource: async (url) => ({ bytes: Buffer.from(text), contentType: "text/html", finalUrl: url }) };
+  const rows = await wanjia.collect({ code: "019441", name: "万家纳指A", manager: "万家基金", currency: "CNY", shareClass: "A",
+    officialSources: [{ url: "https://www.wjasset.com/x", kind: "notice" }] }, context);
+  assert.equal(rows[0].status, "unknown");
+  assert.equal(rows[0].limitAmount, null);
+  assert.equal(rows[0].reliability.grade, "D");
+});
+
 test("Wanjia config follows the official notice index instead of pinning an old PDF", () => {
   const config = require("../config/funds.example.json");
   for (const code of ["019441", "019442"]) {

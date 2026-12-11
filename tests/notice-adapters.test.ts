@@ -39,6 +39,23 @@ function gfFund(code, shareClass) {
   return { code, name: "广发纳指100联接", manager: "广发基金", adapter: "gf", currency: "CNY", shareClass };
 }
 
+test("Wanjia applies an all-channel limit from the 2026-12-11 notice PDF", async () => {
+  const bytes = fs.readFileSync(path.join(__dirname, "fixtures/wanjia-20261211-all-channel-limit.pdf"));
+  const context = { observedAt: "2026-12-11T02:00:00Z", warnings: [], timeoutMs: 200,
+    fetchResource: async (url) => ({ bytes, contentType: "application/pdf", finalUrl: url }) };
+  for (const [code, shareClass] of [["019441", "A"], ["019442", "C"]]) {
+    const rows = await wanjia.collect({ code, name: "万家纳指", manager: "万家基金", currency: "CNY", shareClass,
+      officialSources: [{ url: "https://www.wjasset.com/products/qdii/019441/news/report/index.html", kind: "notice-index", followLinks: true }] }, context);
+    const row = rows.find((item) => item.status !== "unknown" && item.channel.kind === "direct");
+    assert.ok(row, `${code} should yield a direct row`);
+    assert.equal(row.status, "limited");
+    assert.equal(row.limitAmount, 5);
+    assert.equal(row.effectiveDate, "2026-12-11");
+    assert.deepEqual(row.channel, { kind: "direct", access: "all" });
+    assert.equal(row.reliability.grade, "B");
+  }
+});
+
 test("the original GF PDF replaces a cached unlimited result and reaches the fund page", async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "qdii-gf-pdf-"));
   const bytes = fs.readFileSync(path.join(__dirname, "fixtures/gf-20261204-resume-with-limits.pdf"));
