@@ -451,6 +451,40 @@ test("Ccb reads the direct-channel limit from the attached Word notice", async (
   assert.equal(aRows[0].effectiveDate, "2026-08-20");
 });
 
+test("Ccb scopes a share-class-only notice to that class", () => {
+  const ccb = require("../src/adapters/ccb");
+  const resource = { bytes: Buffer.from(JSON.stringify({ data: { content: [
+    { date: "2026-12-11", cntId: 307782, title: "建信纳斯达克100指数型证券投资基金（QDII）T类基金份额暂停大额申购、定期定额投资公告" },
+    { date: "2026-08-19", cntId: 303656, title: "建信纳斯达克100指数型证券投资基金（QDII）暂停大额申购、定期定额投资公告" }
+  ] } })) };
+  const [tNotice, fundNotice] = ccb.discoverNoticeCandidates(resource);
+  assert.deepEqual(tNotice.shareClasses, ["T"]);
+  assert.deepEqual(fundNotice.shareClasses, []);
+});
+
+test("Ccb keeps the A/C limit when the newest notice only covers the T class", async () => {
+  const ccb = require("../src/adapters/ccb");
+  const noticeText = "建信纳斯达克100指数型证券投资基金（QDII）暂停大额申购、定期定额投资公告 公告送出日期：2026年8月19日 暂停大额申购起始日 2026年8月20日 下属分级基金的交易代码 012751 539001 012753 012752 023422 下属分级基金的限制申购金额 1美元 10元 1美元 10元 10元 （2）针对在建信基金直销渠道投资建信纳斯达克100指数型证券投资基金（QDII）人民币份额（基金代码：539001（A类）、012752（C类））的情况，如投资者单日单个基金账户单笔或多笔累计申购、定投金额高于50元（不同份额分别计算），本基金管理人有权拒绝高于50元的部分金额。";
+  const page = (items) => ({ bytes: Buffer.from(JSON.stringify({ data: { content: items } })), contentType: "application/json" });
+  const tNotice = { date: "2026-12-11", cntId: 307782, title: "建信纳斯达克100指数型证券投资基金（QDII）T类基金份额暂停大额申购、定期定额投资公告" };
+  const fundNotice = { date: "2026-08-19", cntId: 303656, title: "建信纳斯达克100指数型证券投资基金（QDII）暂停大额申购、定期定额投资公告" };
+  const health = { candidatesDiscovered: 0, newNotices: 0, parsedNotices: 0, rejectedNotices: 0, conflicts: 0, cacheFallbacks: 0, staleTimelines: 0, timelines: [] };
+  const context = { observedAt: "2026-12-11T02:00:00Z", warnings: [], timeoutMs: 10, noticeHealth: health,
+    fetchResource: async (url) => {
+      if (url.includes("/website/v1/api/fund/notice")) return { ...page(/page=2/.test(url) ? [fundNotice] : [tNotice]), finalUrl: url };
+      if (url.endsWith(".html")) return { bytes: Buffer.from('<a href="/resource/notice/current.doc">附件</a>'), contentType: "text/html", finalUrl: url };
+      return { bytes: Buffer.from(noticeText), contentType: "text/html", finalUrl: "https://www.ccbfund.cn/resource/notice/current.html" };
+    } };
+  const rows = await ccb.collect({ code: "012752", name: "建信纳指C", manager: "建信基金", currency: "CNY", shareClass: "C",
+    officialSources: [{ url: "https://www.ccbfund.cn/website/v1/api/fund/notice?fundCode=012752&page=1", kind: "notice-index" }] }, context);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].status, "limited");
+  assert.equal(rows[0].limitAmount, 50);
+  assert.equal(rows[0].effectiveDate, "2026-08-20");
+  assert.equal(health.timelines[0].status, "current");
+  assert.equal(context.warnings.length, 0);
+});
+
 test("Ccb selects the newest applicable limit notice and ignores later sales notices", () => {
   const ccb = require("../src/adapters/ccb");
   const resource = { bytes: Buffer.from(JSON.stringify({ data: { content: [

@@ -11,6 +11,16 @@ function decodeNoticeList(resource) {
     /建信纳斯达克100指数型证券投资基金（QDII）/.test(notice?.title || "") && /(暂停|恢复|申购|限额)/.test(notice.title));
 }
 
+// 建信常按份额单独发限额公告（如"T类基金份额暂停大额申购"），标题点名了份额类别时只对该类生效。
+function shareClassesFromTitle(title) {
+  const classes = [...String(title || "").matchAll(/([A-Z])类(?:基金)?份额/g)].map((match) => match[1]);
+  return [...new Set(classes)];
+}
+
+function appliesToShareClass(candidate, fund) {
+  return !candidate.shareClasses.length || candidate.shareClasses.includes(fund.shareClass || "");
+}
+
 function latestLimitNotice(resource) {
   return decodeNoticeList(resource).sort((a, b) => b.date.localeCompare(a.date))[0] || null;
 }
@@ -23,7 +33,7 @@ function discoverNoticeCandidates(resource) {
     publishedAt: notice.date,
     fundCodes: [],
     currencyScope: "all",
-    shareClasses: [],
+    shareClasses: shareClassesFromTitle(notice.title),
     eventHint: /恢复申购/.test(notice.title) ? "resume" : "unknown",
     cacheKey: `https://www.ccbfund.cn/resource/static/content/${notice.cntId}.html#attachment-v2`
   })).slice(0, 12);
@@ -61,6 +71,35 @@ function parseDirectAmount(text, fund) {
   return { amount, currency: label[1] === "美元" ? "USD" : (fund.currency || "CNY") };
 }
 
+const NOTICE_PAGE_LIMIT = 3;
+
+function listUrlForPage(url, page) {
+  if (page === 1) return url;
+  return /([?&])page=\d+/.test(url)
+    ? url.replace(/([?&])page=\d+/, `$1page=${page}`)
+    : `${url}${url.includes("?") ? "&" : "?"}page=${page}`;
+}
+
+// 建信把同一只基金的限额公告挂在不同基金代码下，最新一页可能只有其它份额类别的公告，
+// 因此按日期倒序翻页，直到出现适用于当前份额类别的公告为止。
+async function loadNoticeCandidates(adapter, fund, context) {
+  const base = adapter.defaultSource(fund);
+  const seen = new Map();
+  for (let page = 1; page <= NOTICE_PAGE_LIMIT; page += 1) {
+    let list;
+    try {
+      list = await context.fetchResource(listUrlForPage(base, page), { allowedHosts: adapter.allowedHosts, timeoutMs: context.timeoutMs });
+    } catch (error) {
+      if (page === 1) throw error;
+      context.warnings.push(`${fund.code} ccb notice page ${page}: ${error.message}`);
+      break;
+    }
+    for (const candidate of discoverNoticeCandidates(list)) if (!seen.has(candidate.cacheKey)) seen.set(candidate.cacheKey, candidate);
+    if ([...seen.values()].some((candidate) => appliesToShareClass(candidate, fund))) break;
+  }
+  return [...seen.values()];
+}
+
 const adapter = createAdapter({ id: "ccb", manager: "建信基金", allowedHosts: ["ccbfund.cn"], parseAmount: parseDirectAmount,
   focus: (text) => text,
   defaultSource: (fund) => `https://www.ccbfund.cn/website/v1/api/fund/notice?fundCode=${fund.code}&categoryId=&keyword=&start=&end=&page=1`,
@@ -69,8 +108,7 @@ const adapter = createAdapter({ id: "ccb", manager: "建信基金", allowedHosts
 adapter.collect = async function collect(fund, context) {
   const listUrl = this.defaultSource(fund);
   try {
-    const list = await context.fetchResource(listUrl, { allowedHosts: this.allowedHosts, timeoutMs: context.timeoutMs });
-    const candidates = discoverNoticeCandidates(list);
+    const candidates = await loadNoticeCandidates(this, fund, context);
     if (!candidates.length) throw new Error("no applicable official limit notice found");
     const timeline = await updateNoticeTimeline({ adapter: this, fund, context, candidates, fetchCandidate: async (candidate) => {
       const article = await context.fetchResource(candidate.url, { allowedHosts: this.allowedHosts, timeoutMs: context.timeoutMs });
