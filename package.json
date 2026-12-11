@@ -14,7 +14,8 @@
     "check:miniapp": "tsx scripts/check-miniapp.ts",
     "watch": "tsx src/cli.ts watch --config config/funds.example.json",
     "test": "tsx --test tests/*.test.ts",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "audit": "tsx scripts/audit.ts"
   },
   "dependencies": {
     "nodemailer": "^7.0.13",

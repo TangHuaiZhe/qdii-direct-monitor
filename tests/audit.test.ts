@@ -1,0 +1,120 @@
+"use strict";
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const { buildAuditReport, formatAuditMarkdown, networkDegradedFunds } = require("../src/audit");
+
+function row(overrides = {}) {
+  const channel = overrides.channel || { kind: "direct", access: "all" };
+  return {
+    key: `${overrides.fundCode || "019441"}|CNY|A|${channel.kind}/${channel.access}|single-fund-account-daily-cumulative`,
+    fundCode: "019441",
+    fundName: "万家纳斯达克100指数发起式（QDII）A",
+    manager: "万家基金",
+    index: "nasdaq100",
+    strategy: "passive",
+    currency: "CNY",
+    shareClass: "A",
+    channel,
+    status: "limited",
+    limitAmount: 5,
+    accountBasis: "single-fund-account-daily-cumulative",
+    observedAt: "2026-12-11T00:00:00.000Z",
+    effectiveDate: "2026-12-11",
+    salesUrl: "https://www.wjasset.com/products/qdii/019441/index.html",
+    source: { url: "https://www.wjasset.com/notice.pdf", kind: "notice", adapter: "wanjia" },
+    reliability: { grade: "B", reason: "official notice event timeline; actual logged-in transaction was not tested" },
+    notes: [],
+    ...overrides
+  };
+}
+
+function report(published, fresh, extra = {}) {
+  return buildAuditReport({
+    published: { observedAt: "2026-12-10T00:00:00.000Z", rows: published },
+    fresh: { observedAt: "2026-12-11T00:00:00.000Z", rows: fresh, health: { status: "ok" } },
+    warnings: extra.warnings || [],
+    changes: [],
+    noticeHealth: extra.noticeHealth || { timelines: [] },
+    generatedAt: "2026-12-11T01:00:00.000Z",
+    publishedSource: "https://example.test/latest.json"
+  });
+}
+
+test("audit reports no findings when the independent refetch matches the published value", () => {
+  const result = report([row()], [row()]);
+  assert.deepEqual(result.findings, []);
+  assert.equal(result.funds[0].direct, "matched");
+  assert.equal(result.counts.unverified, 0);
+});
+
+test("audit flags an amount change as an official change to verify", () => {
+  const result = report([row()], [row({ limitAmount: 10, effectiveDate: "2026-12-12" })]);
+  assert.equal(result.findings.length, 1);
+  assert.equal(result.findings[0].category, "official-change");
+  assert.equal(result.findings[0].severity, "info");
+  assert.equal(result.counts.changed, 1);
+});
+
+test("audit treats a refetch that cannot verify a published direct limit as a parse failure", () => {
+  const unknown = row({ status: "unknown", limitAmount: null, effectiveDate: null, reliability: { grade: "D", reason: "page fetched but current channel limit was not safely parsed" } });
+  const result = report([row()], [unknown]);
+  assert.equal(result.findings.length, 1);
+  assert.equal(result.findings[0].category, "parse-failure");
+  assert.equal(result.findings[0].severity, "high");
+});
+
+test("audit does not blame the parser when the fund's own quota fetch failed on the network", () => {
+  const unknown = row({ status: "unknown", limitAmount: null, effectiveDate: null, reliability: { grade: "D", reason: "current official notice policy could not be verified" } });
+  const result = report([row()], [unknown], { warnings: ["019441 wanjia notices: fetch failed (ETIMEDOUT)"] });
+  assert.deepEqual(result.findings, []);
+  assert.equal(result.counts.networkDegradedFunds, 1);
+});
+
+test("audit does not let a fee failure excuse a quota parse failure", () => {
+  const unknown = row({ status: "unknown", limitAmount: null, effectiveDate: null, reliability: { grade: "D", reason: "page fetched but current channel limit was not safely parsed" } });
+  const result = report([row()], [unknown], { warnings: ["019441 fees: HTTP 514"] });
+  assert.equal(result.findings.length, 1);
+  assert.equal(result.findings[0].category, "parse-failure");
+  assert.equal(result.counts.networkDegradedFunds, 0);
+});
+
+test("audit flags a direct observation that disappeared from the new snapshot", () => {
+  const result = report([row()], []);
+  assert.equal(result.findings.length, 1);
+  assert.equal(result.findings[0].category, "coverage-gap");
+  assert.equal(result.findings[0].severity, "high");
+  assert.equal(result.counts.missing, 1);
+});
+
+test("audit escalates a notice timeline that is not current", () => {
+  const result = report([row()], [row()], { noticeHealth: { timelines: [
+    { adapter: "ccb", fundCode: "012752", latestRelevantNotice: "2026-12-11", latestParsedEvent: "2026-08-19", checkedAt: "2026-12-11T00:00:00.000Z", status: "stale" }
+  ] } });
+  assert.equal(result.findings.length, 1);
+  assert.equal(result.findings[0].category, "stale-notice");
+  assert.equal(result.findings[0].severity, "high");
+  assert.equal(result.counts.staleNoticeTimelines, 1);
+});
+
+test("audit network attribution ignores fee and holdings warnings", () => {
+  const codes = networkDegradedFunds(["012752 fees: HTTP 514", "012752 holdings: ETIMEDOUT", "012752 ccb notices: fetch failed (ETIMEDOUT)"]);
+  assert.deepEqual([...codes], ["012752"]);
+  assert.equal(networkDegradedFunds(["539001 fees: ENOTFOUND www.ccbfund.cn"]).size, 0);
+});
+
+test("audit spotcheck only lists trusted direct rows and is stable for the same day", () => {
+  const unknown = row({ fundCode: "012752", key: "012752|CNY|C|direct/all|single-fund-account-daily-cumulative", shareClass: "C", status: "unknown", limitAmount: null, reliability: { grade: "D", reason: "x" } });
+  const agency = row({ fundCode: "539001", key: "539001|CNY|A|agency/eastmoney/天天基金|single-fund-account-daily-cumulative", channel: { kind: "agency", access: "eastmoney", name: "天天基金" } });
+  const first = report([row()], [row(), unknown, agency]).spotcheck.map((item) => item.fundCode);
+  const second = report([row()], [row(), unknown, agency]).spotcheck.map((item) => item.fundCode);
+  assert.deepEqual(first, second);
+  assert.deepEqual(first, ["019441"]);
+});
+
+test("audit markdown carries the headline counts and the spotcheck instruction", () => {
+  const markdown = formatAuditMarkdown(report([row()], [row({ limitAmount: 10 })]));
+  assert.match(markdown, /# 数据自检报告 2026-12-11/);
+  assert.match(markdown, /线上快照：2026-12-10T00:00:00.000Z/);
+  assert.match(markdown, /证据抽检/);
+  assert.match(markdown, /019441/);
+});
