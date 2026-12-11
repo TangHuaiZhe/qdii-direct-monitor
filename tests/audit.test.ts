@@ -111,6 +111,25 @@ test("audit spotcheck only lists trusted direct rows and is stable for the same 
   assert.deepEqual(first, ["019441"]);
 });
 
+test("audit spotcheck prefers rows that carry a limit amount", () => {
+  // 口径错位只可能发生在带金额的行上，抽检要保证金额行占多数，而不是整天抽到暂停行。
+  const suspended = Array.from({ length: 6 }, (_, index) => row({
+    fundCode: `1611${10 + index}`,
+    key: `1611${10 + index}|CNY|A|direct/web|single-fund-account-daily-cumulative`,
+    channel: { kind: "direct", access: "web" },
+    status: "suspended",
+    limitAmount: null
+  }));
+  const limited = Array.from({ length: 2 }, (_, index) => row({
+    fundCode: `01944${index + 1}`,
+    key: `01944${index + 1}|CNY|A|direct/all|single-fund-account-daily-cumulative`,
+    limitAmount: index === 0 ? 5 : 50
+  }));
+  const items = report(limited, [...suspended, ...limited]).spotcheck;
+  assert.equal(items.length, 5);
+  assert.equal(items.filter((item) => typeof item.amount === "number").length, 2);
+});
+
 test("audit markdown carries the headline counts and the spotcheck instruction", () => {
   const markdown = formatAuditMarkdown(report([row()], [row({ limitAmount: 10 })]));
   assert.match(markdown, /# 数据自检报告 2026-12-11/);

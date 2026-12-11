@@ -282,21 +282,29 @@ function pickSpotcheck(rows: Observation[], seed: string, limit: number): SpotCh
     for (let index = 0; index < text.length; index += 1) hash = (hash * 31 + text.charCodeAt(index)) % 1000003;
     return { row, hash };
   });
-  return scored
-    .sort((a, b) => a.hash - b.hash || a.row.fundCode.localeCompare(b.row.fundCode))
-    .slice(0, Math.max(0, limit))
-    .map(({ row }) => ({
-      fundCode: row.fundCode,
-      fundName: row.fundName,
-      shareClass: row.shareClass,
-      channel: channelLabel(row),
-      status: row.status,
-      amount: row.limitAmount ?? null,
-      effectiveDate: row.effectiveDate ?? null,
-      grade: row.reliability?.grade || "D",
-      sourceUrl: row.source!.url!,
-      pageUrl: row.source?.pageUrl || null
-    }));
+  // 口径错位的风险几乎都落在带金额的行上：暂停行只验“是否该暂停”，带金额行才验“这个数字归属哪个渠道”。
+  // 因此先按配额抽带金额的行，再用其余行补足，避免整天抽到四只暂停基金而错过金额错位。
+  const byHash = (a: { row: Observation; hash: number }, b: { row: Observation; hash: number }) =>
+    a.hash - b.hash || a.row.fundCode.localeCompare(b.row.fundCode);
+  const total = Math.max(0, limit);
+  const withAmount = scored.filter((item) => Number.isFinite(item.row.limitAmount) && (item.row.limitAmount as number) > 0).sort(byHash);
+  const withoutAmount = scored.filter((item) => !(Number.isFinite(item.row.limitAmount) && (item.row.limitAmount as number) > 0)).sort(byHash);
+  const amountQuota = Math.min(withAmount.length, Math.ceil(total * 0.6));
+  const picked = withAmount.slice(0, amountQuota);
+  const rest = [...withoutAmount, ...withAmount.slice(amountQuota)].sort(byHash);
+  picked.push(...rest.slice(0, total - picked.length));
+  return picked.sort(byHash).map(({ row }) => ({
+    fundCode: row.fundCode,
+    fundName: row.fundName,
+    shareClass: row.shareClass,
+    channel: channelLabel(row),
+    status: row.status,
+    amount: row.limitAmount ?? null,
+    effectiveDate: row.effectiveDate ?? null,
+    grade: row.reliability?.grade || "D",
+    sourceUrl: row.source!.url!,
+    pageUrl: row.source?.pageUrl || null
+  }));
 }
 
 function buildAuditReport(options: {
