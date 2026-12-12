@@ -150,3 +150,63 @@ test("Dacheng keeps its direct limit independent of the agency limit", async () 
     }
   }
 });
+
+test("ChinaAMC 015299 direct-platform suspension notice suspends the direct entry", async () => {
+  const chinaamc = require("../src/adapters/chinaamc");
+  const bytes = fs.readFileSync(path.join(__dirname, "fixtures/chinaamc-20260807-direct-platform-suspend.pdf"));
+  const observedAt = "2026-12-12T00:00:00Z";
+  for (const [code, shareClass] of [["015299", "A"], ["015300", "C"]]) {
+    const rows = await chinaamc.parseResource({ bytes, contentType: "application/pdf", finalUrl: "https://fund.chinaamc.com/x.pdf" },
+      { code, name: "华夏纳斯达克100ETF发起式联接（QDII）", manager: "华夏基金", currency: "CNY", shareClass },
+      { kind: "notice", channel: { kind: "direct", access: "all" } }, observedAt);
+    assert.equal(rows.length, 1, code);
+    // The notice names only the direct e-trading platform plus the counter/dealers, so the
+    // suspension covers every direct entry; no quota amount may be attached.
+    assert.equal(rows[0].status, "suspended");
+    assert.equal(rows[0].limitAmount, null);
+    assert.equal(rows[0].effectiveDate, "2026-08-10");
+    assert.deepEqual(rows[0].channel, { kind: "direct", access: "all" });
+  }
+});
+
+test("JPMorgan applies the 2026-07-24 S&P 500 limit to both RMB share classes", async () => {
+  const jpmorgan = require("../src/adapters/jpmorgan");
+  const bytes = fs.readFileSync(path.join(__dirname, "fixtures/jpmorgan-20260724-sp500-limit.pdf"));
+  const observedAt = "2026-12-12T00:00:00Z";
+  for (const [code, shareClass] of [["017641", "A"], ["019305", "C"]]) {
+    const rows = await jpmorgan.parseResource({ bytes, contentType: "application/pdf", finalUrl: "https://www.cifm.com/fund/017641/announce/202607/P020260724555676027312.pdf" },
+      { code, name: "摩根标普500指数（QDII）", manager: "摩根基金", currency: "CNY", shareClass },
+      { kind: "notice", channel: { kind: "direct", access: "all" } }, observedAt);
+    assert.equal(rows.length, 1, code);
+    assert.equal(rows[0].status, "limited");
+    assert.equal(rows[0].limitAmount, 10);
+    assert.equal(rows[0].effectiveDate, "2026-07-27");
+  }
+});
+
+test("JPMorgan keeps fund families apart when one search page lists several of them", () => {
+  const jpmorgan = require("../src/adapters/jpmorgan");
+  const html = [
+    '<div><a href="https://www.cifm.com/fund/019172/announce/202607/A.pdf"><p class="title">摩根纳斯达克100指数型发起式证券投资基金(QDII)调整大额申购业务限制金额的公告</p></a><p class="category">类别: 基金公告：2026-07-24</p></div>',
+    '<div><a href="https://www.cifm.com/fund/017641/announce/202607/B.pdf"><p class="title">摩根标普500指数型发起式证券投资基金(QDII)调整大额申购业务限制金额的公告</p></a><p class="category">类别: 基金公告：2026-07-20</p></div>'
+  ].join("");
+  assert.equal(jpmorgan.pickLatestNotice(html).url, "https://www.cifm.com/fund/019172/announce/202607/A.pdf");
+  assert.equal(jpmorgan.pickLatestNotice(html, undefined, "摩根标普500").url, "https://www.cifm.com/fund/017641/announce/202607/B.pdf");
+});
+
+test("Tianhong 007721 keeps the September suspension for the S&P 500 FOF", async () => {
+  const tianhong = require("../src/adapters/tianhong");
+  const bytes = fs.readFileSync(path.join(__dirname, "fixtures/tianhong-007721-fundinfo.json"));
+  const observedAt = "2026-12-12T00:00:00Z";
+  for (const [code, shareClass] of [["007721", "A"], ["007722", "C"]]) {
+    const payload = JSON.parse(bytes.toString("utf8"));
+    payload.payload = { fundInfo: { ...payload.fundInfo, fundCode: code }, marquees: payload.marquees };
+    const context = { observedAt, warnings: [], timeoutMs: 10,
+      fetchResource: async (url) => ({ bytes: Buffer.from(JSON.stringify(payload)), contentType: "application/json", finalUrl: url }) };
+    const rows = await tianhong.collect({ code, name: "天弘标普500（QDII-FOF）", manager: "天弘基金", index: "sp500", currency: "CNY", shareClass }, context);
+    assert.equal(rows[0].status, "suspended", code);
+    assert.equal(rows[0].limitAmount, null);
+    assert.equal(rows[0].effectiveDate, "2026-09-21");
+    assert.equal(rows[0].reliability.grade, "A");
+  }
+});

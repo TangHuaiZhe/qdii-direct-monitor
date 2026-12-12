@@ -1,0 +1,20 @@
+{
+ "fundInfo": {
+  "fundCode": "007721",
+  "fundName": "天弘标普500(QDII-FOF)A",
+  "fundStatus": "5",
+  "fundType": "QDII",
+  "openNormalInvest": 1
+ },
+ "marquees": [
+  {
+   "bannerId": 11333,
+   "forwardInfo": {
+    "forwardType": 0,
+    "params": "[]"
+   },
+   "subTitle": "为保证基金平稳运作，保护投资者利益，自2026年9月21日起，该产品暂停申购及定投业务，赎回业务正常办理",
+   "title": "纳指标普暂停申购"
+  }
+ ]
+}

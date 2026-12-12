@@ -40,6 +40,7 @@ export interface Fund {
   strategy?: FundStrategy;
   shareClass?: string;
   enabled?: boolean;
+  noticeKeyword?: string;
   agency?: { eastmoney?: boolean };
   officialSources?: OfficialSource[];
   manualChannels?: ManualChannel[];
