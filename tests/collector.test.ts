@@ -320,3 +320,26 @@ test("a genuinely new trusted channel is still reported as added", () => {
   const changes = compareSnapshots(buildSnapshot("a", [web]), buildSnapshot("b", [web, app]));
   assert.deepEqual(changes.map((change) => change.type), ["channel-added"]);
 });
+
+test("snapshot keeps one row per observation key when a carried row collides with a fresh one", () => {
+  // 019737 published two direct rows on 2026-12-12: a carried-forward row from an earlier run
+  // and a fresh row from the scheduled run, because the adapter emitted both in one round.
+  const base = { fundCode: "019737", fundName: "x", manager: "宝盈基金", currency: "CNY", shareClass: "C", accountBasis: "single-fund-account-daily-cumulative", channel: { kind: "direct", access: "web" }, status: "limited", limitAmount: 10 };
+  const carried = { ...base, observedAt: "2026-12-12T03:03:39.198Z", carriedForward: true, reliability: { grade: "B", reason: "official notice" } };
+  const fresh = { ...base, observedAt: "2026-12-12T05:59:53.435Z", reliability: { grade: "B", reason: "official notice" } };
+  const snapshot = buildSnapshot("2026-12-12T05:59:53.435Z", [carried, fresh]);
+  assert.equal(snapshot.rows.length, 1);
+  assert.equal(snapshot.rows[0].observedAt, "2026-12-12T05:59:53.435Z");
+  assert.equal(snapshot.rows[0].carriedForward, undefined);
+  assert.equal(Object.keys(snapshot.byKey).length, 1);
+});
+
+test("a degraded duplicate cannot displace a trusted carried value for the same key", () => {
+  const base = { fundCode: "019737", fundName: "x", manager: "宝盈基金", currency: "CNY", shareClass: "C", accountBasis: "single-fund-account-daily-cumulative", channel: { kind: "direct", access: "web" }, observedAt: "2026-12-12T00:00:00.000Z" };
+  const trusted = { ...base, status: "limited", limitAmount: 10, carriedForward: true, reliability: { grade: "B", reason: "official notice" } };
+  const failed = { ...base, status: "unknown", limitAmount: null, observedAt: "2026-12-12T05:59:53.435Z", reliability: { grade: "D", reason: "fetch failed" } };
+  const snapshot = buildSnapshot("2026-12-12T05:59:53.435Z", [failed, trusted]);
+  assert.equal(snapshot.rows.length, 1);
+  assert.equal(snapshot.rows[0].status, "limited");
+  assert.equal(snapshot.rows[0].limitAmount, 10);
+});
