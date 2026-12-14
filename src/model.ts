@@ -47,6 +47,29 @@ function normalizeObservation(input: unknown): Observation {
   return row;
 }
 
+const GRADE_RANK: Record<ReliabilityGrade, number> = { A: 4, B: 3, C: 2, D: 1 };
+
+// A snapshot may contain two rows for one observation key: the collector keeps a trusted
+// carried-forward row when this run degraded, and an adapter can still emit a fresh row for
+// the same channel in the same run. Publishing both makes the detail page show the same
+// sales channel twice. Keep the stronger row: higher grade first, then the row captured
+// this run rather than a carried one, then the newest observedAt.
+function preferredRow(next: Observation, prior: Observation): Observation {
+  const rankGap = (GRADE_RANK[next.reliability.grade] || 0) - (GRADE_RANK[prior.reliability.grade] || 0);
+  if (rankGap !== 0) return rankGap > 0 ? next : prior;
+  if (next.carriedForward !== prior.carriedForward) return next.carriedForward ? prior : next;
+  return String(next.observedAt || "") >= String(prior.observedAt || "") ? next : prior;
+}
+
+function dedupeByKey(rows: Observation[]): Observation[] {
+  const kept = new Map<string, Observation>();
+  for (const row of rows) {
+    const prior = kept.get(row.key);
+    kept.set(row.key, prior ? preferredRow(row, prior) : row);
+  }
+  return [...kept.values()];
+}
+
 function optionalNumber(value: unknown, field: string): number | null {
   if (value == null) return null;
   if (typeof value !== "number" || !Number.isFinite(value)) throw new Error(`invalid quote ${field}`);
@@ -113,7 +136,7 @@ function buildSnapshot(
   quotes: unknown[] = [],
   closeByDate: Record<string, Record<string, number>> = {}
 ): Snapshot {
-  const normalized = rows.map(normalizeObservation);
+  const normalized = dedupeByKey(rows.map(normalizeObservation));
   const normalizedQuotes = quotes.map(normalizeQuote);
   const hasCloses = Object.keys(closeByDate || {}).length > 0;
   return {

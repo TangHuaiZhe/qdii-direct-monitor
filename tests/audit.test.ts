@@ -137,3 +137,32 @@ test("audit markdown carries the headline counts and the spotcheck instruction",
   assert.match(markdown, /证据抽检/);
   assert.match(markdown, /019441/);
 });
+
+test("audit flags duplicate rows in the published snapshot as a high finding", () => {
+  // 2026-12-12 的线上快照里 019737 是 101 行：同一个 observation key 有沿用行和本轮新行两条。
+  const carried = row({ fundCode: "019737", key: "019737|CNY|C|direct/web|single-fund-account-daily-cumulative", shareClass: "C", channel: { kind: "direct", access: "web" }, observedAt: "2026-12-12T03:03:39.198Z", carriedForward: true });
+  const fresh = row({ fundCode: "019737", key: "019737|CNY|C|direct/web|single-fund-account-daily-cumulative", shareClass: "C", channel: { kind: "direct", access: "web" }, observedAt: "2026-12-12T05:59:53.435Z" });
+  const result = buildAuditReport({
+    published: { observedAt: "2026-12-12T05:59:53.435Z", rows: [carried, fresh] },
+    fresh: { observedAt: "2026-12-14T00:00:00.000Z", rows: [row({ fundCode: "019737", key: "019737|CNY|C|direct/web|single-fund-account-daily-cumulative", shareClass: "C", channel: { kind: "direct", access: "web" }, observedAt: "2026-12-14T00:00:00.000Z" })], health: { status: "ok" } },
+    warnings: [],
+    changes: [],
+    noticeHealth: { timelines: [] },
+    generatedAt: "2026-12-14T01:00:00.000Z"
+  });
+  assert.equal(result.counts.duplicateRows, 1);
+  assert.equal(result.counts.unverified, 0);
+  const duplicate = result.findings.filter((finding) => finding.category === "duplicate-row");
+  assert.equal(duplicate.length, 1);
+  assert.equal(duplicate[0].severity, "high");
+  assert.equal(duplicate[0].fundCode, "019737");
+  const markdown = formatAuditMarkdown(result);
+  assert.match(markdown, /高危差异 1 条/);
+  assert.match(markdown, /重复行 1/);
+});
+
+test("audit does not report a duplicate when the snapshot has one row per channel", () => {
+  const result = report([row()], [row()]);
+  assert.equal(result.counts.duplicateRows, 0);
+  assert.equal(result.findings.filter((finding) => finding.category === "duplicate-row").length, 0);
+});

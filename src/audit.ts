@@ -22,7 +22,7 @@ interface RowFacts {
 
 interface AuditFinding {
   severity: Severity;
-  category: "official-change" | "parse-failure" | "source-unavailable" | "stale-notice" | "coverage-gap" | "recovered";
+  category: "official-change" | "parse-failure" | "source-unavailable" | "stale-notice" | "coverage-gap" | "recovered" | "duplicate-row";
   fundCode: string;
   shareClass: string;
   channel: string;
@@ -71,6 +71,7 @@ interface AuditReport {
     recovered: number;
     staleNoticeTimelines: number;
     networkDegradedFunds: number;
+    duplicateRows: number;
   };
   findings: AuditFinding[];
   funds: FundVerdict[];
@@ -307,6 +308,32 @@ function pickSpotcheck(rows: Observation[], seed: string, limit: number): SpotCh
   }));
 }
 
+// The published snapshot must hold exactly one row per observation key. When two rows share a
+// key the fund detail page renders the same sales channel twice, so a duplicate is a
+// high-severity data error even if every amount still matches the official source.
+function duplicateRowFindings(published: Observation[]): AuditFinding[] {
+  const seen = new Map<string, number>();
+  const findings: AuditFinding[] = [];
+  for (const row of published) {
+    const count = (seen.get(row.key) || 0) + 1;
+    seen.set(row.key, count);
+    if (count < 2) continue;
+    findings.push({
+      severity: "high",
+      category: "duplicate-row",
+      fundCode: row.fundCode,
+      shareClass: row.shareClass || "",
+      channel: channelLabel(row),
+      verdict: "unverified",
+      title: `${row.fundCode} 线上快照里同一渠道出现 ${count} 行`,
+      detail: `key ${row.key} 在已发布快照里重复 ${count} 次（最新一条 observedAt ${row.observedAt}，沿用标记 ${row.carriedForward === true ? "是" : "否"}）。发布端应按 key 去重，否则详情页会把同一渠道渲染成多条直销记录。历史快照里的重复行需要重新发布一份干净快照才会消失。`,
+      published: factsOf(row),
+      fresh: null
+    });
+  }
+  return findings;
+}
+
 function buildAuditReport(options: {
   published: { observedAt?: string; rows?: Observation[]; health?: { status?: string } } | null;
   fresh: { observedAt: string; rows: Observation[]; health?: { status?: string } };
@@ -342,6 +369,9 @@ function buildAuditReport(options: {
     });
   }
 
+  const duplicateFindings = duplicateRowFindings(publishedRows);
+  findings.push(...duplicateFindings);
+
   findings.sort((a, b) => severityRank(a.severity) - severityRank(b.severity) || a.fundCode.localeCompare(b.fundCode) || a.channel.localeCompare(b.channel));
 
   const generatedAt = options.generatedAt || new Date().toISOString();
@@ -355,11 +385,12 @@ function buildAuditReport(options: {
       rows: freshlyCountableRows(freshRows),
       matched: funds.filter((fund) => fund.direct === "matched" || fund.agency === "matched").length,
       changed: count("changed") + count("changed-date"),
-      unverified: count("unverified"),
+      unverified: findings.filter((finding) => finding.verdict === "unverified" && finding.category !== "duplicate-row").length,
       missing: count("missing"),
       recovered: count("recovered"),
       staleNoticeTimelines: staleTimelines.length,
-      networkDegradedFunds: networkFunds.size
+      networkDegradedFunds: networkFunds.size,
+      duplicateRows: duplicateFindings.length
     },
     findings,
     funds,
@@ -380,8 +411,8 @@ function formatAuditMarkdown(report: AuditReport): string {
   lines.push("");
   lines.push(`- 重抓时间：${report.freshObservedAt}`);
   lines.push(`- 线上快照：${report.publishedObservedAt || "缺失"}${report.publishedSource ? `（${report.publishedSource}）` : ""}`);
-  lines.push(`- 结论：${counts.unverified + counts.missing === 0 ? "无高危差异" : `高危差异 ${counts.unverified + counts.missing} 条`}`);
-  lines.push(`- 行数：${counts.rows}｜额度变化 ${counts.changed}｜重抓失败 ${counts.unverified}｜缺失 ${counts.missing}｜恢复 ${counts.recovered}｜公告时间线异常 ${counts.staleNoticeTimelines}｜网络降级基金 ${counts.networkDegradedFunds}`);
+  lines.push(`- 结论：${counts.unverified + counts.missing + counts.duplicateRows === 0 ? "无高危差异" : `高危差异 ${counts.unverified + counts.missing + counts.duplicateRows} 条`}`);
+  lines.push(`- 行数：${counts.rows}｜重复行 ${counts.duplicateRows}｜额度变化 ${counts.changed}｜重抓失败 ${counts.unverified}｜缺失 ${counts.missing}｜恢复 ${counts.recovered}｜公告时间线异常 ${counts.staleNoticeTimelines}｜网络降级基金 ${counts.networkDegradedFunds}`);
   lines.push("");
 
   const high = report.findings.filter((finding) => finding.severity === "high");
