@@ -1,6 +1,6 @@
 "use strict";
 
-const { buildSearchText } = require("../miniapp/utils/pinyin");
+const { buildSearchText } = require("./pinyin");
 
 const REPOSITORY_URL = "https://github.com/TangHuaiZhe/qdii-direct-monitor";
 const CLARITY_PROJECT_ID = "zgx52khmnm";

@@ -11,7 +11,6 @@
   "scripts": {
     "start": "tsx src/cli.ts run --config config/funds.example.json",
     "build:site": "tsx src/site.ts",
-    "check:miniapp": "tsx scripts/check-miniapp.ts",
     "watch": "tsx src/cli.ts watch --config config/funds.example.json",
     "test": "tsx --test tests/*.test.ts",
     "typecheck": "tsc --noEmit",

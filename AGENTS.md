@@ -31,7 +31,6 @@
 - `src/model.ts`：标准化、快照键和变化检测（含 `normalizeQuote`）。
 - `src/report.ts`、`src/site.ts`：看板、详情页和静态站点。
 - `src/notify.ts`：邮件、飞书和通用 webhook。
-- `miniapp/`：只消费公开 `latest.json` 的原生微信小程序。
 
 ## 数据源与解析
 
@@ -59,7 +58,7 @@
 - 场内只用“交易时段是否成功抓取”来判定事故：北京时间工作日 09:25–15:35 之外的失败属于正常状态（收盘后行情本就不再变动），只沿用上一次可信值并写一条“非交易时段未刷新”的说明，不加告警、不累加沿用次数。时段的判定在 `src/collector.ts` 的 `inOnsiteSession`。
 - 沿用只累计次数，不复制文本：`QuoteObservation.carriedRuns` 记录交易时段内连续沿用的次数，`notes` 走 `uniqueNotes` 去重；payload 里同一个 quote 不允许出现两条相同说明（2026-12-15 线上快照曾每条 quote 挂着 4 条重复的“Onsite data fetch failed”）。
 - adapter 的 `defaultSource` / `detailSource` 收到的是整个 fund 对象（`resolve(fund)`），不是裸代码；写成 `(code) => ...${code}` 会让站点输出 `product_code=[object Object]` 这种看似合法、实际打不开的入口（大成 2026-12-15 之前即如此）。`tests/adapter.test.ts` 断言每个 `salesUrl` 必须含自身六位代码。
-- 额度时间线由 `src/timeline.ts` 从 `data/history/` 现场汇总：每个北京时间数据日取当日最后一次，D 级与 `carriedForward` 行不参与（它们不是当天真实抓取），相邻重复的同一变更只保留一次；只在 `npm run build:site` 时计算，不写回 `latest.json`，避免把小程序的公开载荷撑大。
+- 额度时间线由 `src/timeline.ts` 从 `data/history/` 现场汇总：每个北京时间数据日取当日最后一次，D 级与 `carriedForward` 行不参与（它们不是当天真实抓取），相邻重复的同一变更只保留一次；只在 `npm run build:site` 时计算，不写回 `latest.json`，避免把公开载荷撑大。
 
 ## 修改约束
 
@@ -72,8 +71,8 @@
 - 场内、场外表格的列宽规则必须限定在各自容器内。场内代码列只占满足六位代码展示所需的宽度，不得继承场外基金首列的宽列规则；窄屏卡片布局不得受桌面列宽影响。
 - 不根据基金名称推断主动/被动、币种、份额类别、渠道或额度口径。
 - 美元份额以 `currency: "USD"` 单独配置，与同基金人民币份额各自一条 observation；公告里的美元金额按美元记录和展示，不与人民币额度合并或换算。网页列表为美元份额标注“美元份额”并提供“币种”筛选；代销平台不支持美元份额时其“暂不开放购买”只约束该渠道，不得据此把直销结果降级。
-- 保持 `data/latest.json` 的既有字段兼容；修改 schema 时同步更新网站、小程序和测试。
-- 网站与小程序必须继续明确区分直销、代销和证据链接。
+- 保持 `data/latest.json` 的既有字段兼容；修改 schema 时同步更新网站和测试。
+- 网站必须继续明确区分直销、代销和证据链接。
 - 不手工修改生成目录 `data/` 或 `site/`。
 
 ## 自检与规则演进
@@ -97,7 +96,7 @@ npm start
 npm run build:site
 ```
 
-只修改文档时可跳过联网抓取和构建，但至少核对命令、路径和配置与实现一致。修改 `miniapp/` 时额外运行 `npm run check:miniapp`。
+只修改文档时可跳过联网抓取和构建，但至少核对命令、路径和配置与实现一致。
 
 检查 `npm start` 摘要包含 `observedAt`、`rows`、`warnings`、`health` 和输出路径。上游网络失败可以产生告警，但不得静默降级或用推测值替代当前结果。
 
