@@ -19,8 +19,8 @@
 
 ## Agent 的硬约束
 
-- **只提 PR，不直接推 `main`**。分支名 `audit/<YYYY-MM-DD>`，PR 里写清：现象、根因、改动、验证结果。
-- 改解析必须同时补 fixture 测试；`npm test`、`npm run typecheck` 全过才能提 PR。
+- **直接提交并推送 `main`，不建分支、不提 PR**（个人项目）。提交信息里写清：现象、根因、改动、验证结果。
+- 改解析必须同时补 fixture 测试；`npm test`、`npm run typecheck` 全过才能推送；推送后确认 Pages 工作流成功。
 - 不得为了让数字"看起来对"而放宽失败关闭：无法安全解析仍然是 `unknown/D`。
 - 不得手工改 `data/`、`site/`；额度变化只能由采集重新生成。
 - 不得提交 `data/`、`site/`、`node_modules/`、`.env`、`config/funds.local.json`。

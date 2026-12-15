@@ -73,7 +73,7 @@
 ## 自检与规则演进
 
 - `npm run audit` 在临时目录独立重抓官方源，并与线上 `latest.json` 逐条对比，输出 `data/audit/<日期>.md`（`--local` 改为对比本地快照）。它不写 `data/latest.json`、不改 `site/`。
-- 每日由定时 Agent 执行：审计 → 归因 → 修规则并补 fixture → `npm test` + `npm run typecheck` → 提 PR。**不得直接推 `main`**，合并由人确认。
+- 每日由定时 Agent 执行：审计 → 归因 → 修规则并补 fixture → `npm test` + `npm run typecheck` → **直接提交并推送 `main`**。这是个人项目，不走 PR；推送后确认 Pages 工作流跑成功。
 - 只有"官方确实调整"和"网络失败"允许不改代码；解析失败与渠道/份额作用域错位必须修规则，不得放宽失败关闭去凑数字。
 - 审计只能发现前后不一致；一直稳定解析错的口径靠报告里的证据抽检（读原文核对金额、生效日、渠道归属）。
 - 审计新增 `duplicate-row` 高危检查：线上快照里同一个 observation key 出现第二行即产出高危 finding，并计入“高危差异”结论。这类缺陷在按 key 比对时会被 Map 吞掉，所以必须单独按行计数；历史快照里的重复行需要重新发布一份干净快照才会消失。
