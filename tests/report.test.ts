@@ -681,3 +681,27 @@ test("identical direct and agency limits are marked as one shared cap", () => {
   const different = { ...agency, limitAmount: 10 };
   assert.doesNotMatch(renderHtml(payload({ rows: [direct, different] })), /class="cap-note"/);
 });
+
+test("raw fetch warnings stay out of the page and are summarised by category", () => {
+  const html = renderHtml(payload({ warnings: [
+    "016055 fees: HTTP 514",
+    "159501 onsite official quote: fetch failed (ETIMEDOUT)",
+    "270042 holdings: holdings payload was not safely parsed"
+  ] }));
+  assert.doesNotMatch(html, /抓取提示/);
+  assert.doesNotMatch(html, /HTTP 514/);
+  assert.match(html, /class="fetch-status"/);
+  assert.match(html, /本次有 1 项数据没拿到结果/);
+  assert.match(html, /解析失败 1/);
+  assert.match(html, /网络\/反爬 2/);
+  assert.match(html, /涉及 270042/);
+});
+
+test("pure network or anti-bot failures do not take up page space", () => {
+  const html = renderHtml(payload({ warnings: [
+    "016055 fees: HTTP 514",
+    "159513 onsite official quote: fetch failed (ETIMEDOUT)"
+  ] }));
+  assert.doesNotMatch(html, /class="fetch-status"/);
+  assert.doesNotMatch(html, /抓取提示/);
+});

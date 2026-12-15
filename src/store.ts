@@ -22,9 +22,18 @@ function writeTextAtomic(filePath, value) {
   fs.renameSync(temp, filePath);
 }
 
+/** 逐条抓取告警属于运行日志，不进页面：写 data/latest.warnings.log 供人工排查，
+ *  页面上只保留一行按类别汇总的提示。 */
+function writeWarningLog(outputDir, payload) {
+  const warnings = (payload.warnings || []).map((warning) => String(warning));
+  const header = `# ${payload.observedAt} warnings=${warnings.length}`;
+  writeTextAtomic(path.join(outputDir, "latest.warnings.log"), `${[header, ...warnings].join("\n")}\n`);
+}
+
 function saveRun(outputDir, payload, historyLimit = 180) {
   writeAtomic(path.join(outputDir, "latest.json"), payload);
   writeTextAtomic(path.join(outputDir, "latest.html"), renderHtml(payload));
+  writeWarningLog(outputDir, payload);
   writeAtomic(path.join(outputDir, "state.json"), payload.snapshot);
   const historyDir = path.join(outputDir, "history");
   const name = payload.observedAt.replace(/[:.]/g, "-") + ".json";
