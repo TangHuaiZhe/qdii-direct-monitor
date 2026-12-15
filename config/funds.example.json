@@ -63,6 +63,7 @@
     "019525": { "portfolioCode": "华泰柏瑞纳指ETF", "sourceCode": "513110", "exposure": "look-through" },
     "539001": { "portfolioCode": "建信纳指100", "sourceCode": "539001", "exposure": "direct" },
     "012752": { "portfolioCode": "建信纳指100", "sourceCode": "539001", "exposure": "direct" },
+    "023422": { "portfolioCode": "建信纳指100", "sourceCode": "023422", "exposure": "direct" },
     "019172": { "portfolioCode": "摩根纳指100", "sourceCode": "019172", "exposure": "direct" },
     "019173": { "portfolioCode": "摩根纳指100", "sourceCode": "019172", "exposure": "direct" },
     "019441": { "portfolioCode": "万家纳指100", "sourceCode": "019441", "exposure": "direct" },
@@ -239,6 +240,11 @@
     {
       "code": "012752", "name": "建信纳斯达克100指数（QDII）C人民币", "manager": "建信基金", "adapter": "ccb", "strategy": "passive", "currency": "CNY", "shareClass": "C",
       "officialSources": [{ "url": "https://www.ccbfund.cn/website/v1/api/fund/notice?fundCode=012752&categoryId=&keyword=&start=&end=&page=1", "kind": "notice-index", "followLinks": true }],
+      "agency": { "eastmoney": true }, "manualChannels": []
+    },
+    {
+      "code": "023422", "name": "建信纳斯达克100指数（QDII）D人民币", "manager": "建信基金", "adapter": "ccb", "strategy": "passive", "currency": "CNY", "shareClass": "D",
+      "officialSources": [{ "url": "https://www.ccbfund.cn/website/v1/api/fund/notice?fundCode=023422&categoryId=&keyword=&start=&end=&page=1", "kind": "notice-index", "followLinks": true }],
       "agency": { "eastmoney": true }, "manualChannels": []
     },
     {

@@ -60,15 +60,18 @@ function parseDirectAmount(text, fund) {
   const index = codes.indexOf(String(fund.code));
   if (index < 0) return null;
   const tail = value.slice(codesMatch.index + codesMatch[0].length);
-  const label = tail.match(/下属分级基金的限制申购金额（单位：(人民币元|美元)）\s*/);
-  if (!label) return null;
-  const segment = tail.slice(label.index + label[0].length).split(/下属分级基金的限制定期|其他需要提示/)[0];
-  const values = segment.match(/[-—]|[\d,]+(?:\.\d+)?/g) || [];
-  const raw = values[index];
+  // 全渠道公告的限额表混排美元/人民币份额，表头不再带“（单位：…）”，只能逐格读单位；
+  // 直销渠道公告仍带单位表头，且未覆盖的份额类别记“-”，仍按 null 处理。
+  const row = tail.match(/下属分级基金的限制申购金额(（单位：(人民币元|美元)）)?\s*/);
+  if (!row) return null;
+  const segment = tail.slice(row.index + row[0].length).split(/下属分级基金的限制定期|其他需要提示/)[0];
+  const cells = segment.match(/[-—]|[\d,]+(?:\.\d+)?\s*(?:美元|元)?/g) || [];
+  const raw = cells[index];
   if (!raw || /^[-—]$/.test(raw)) return null;
-  const amount = Number(raw.replace(/,/g, ""));
+  const amount = Number(raw.replace(/[^\d.]/g, ""));
   if (!Number.isFinite(amount) || amount <= 0) return null;
-  return { amount, currency: label[1] === "美元" ? "USD" : (fund.currency || "CNY") };
+  const currency = /美元$/.test(raw) ? "USD" : /元$/.test(raw) ? "CNY" : (row[2] === "美元" ? "USD" : (fund.currency || "CNY"));
+  return { amount, currency };
 }
 
 const NOTICE_PAGE_LIMIT = 3;

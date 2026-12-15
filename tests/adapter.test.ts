@@ -462,6 +462,32 @@ test("Ccb scopes a share-class-only notice to that class", () => {
   assert.deepEqual(fundNotice.shareClasses, []);
 });
 
+test("Ccb reads the D-class all-channel limit when the direct clause omits D", async () => {
+  const ccb = require("../src/adapters/ccb");
+  const noticeText = "建信纳斯达克100指数型证券投资基金（QDII）暂停大额申购、定期定额投资公告 公告送出日期：2026年8月19日 暂停大额申购起始日 2026年8月20日 下属分级基金的交易代码 012751 539001 012753 012752 023422 该分级基金是否暂停大额申购、定期定额投资 是 是 是 是 是 下属分级基金的限制申购金额 1美元 10元 1美元 10元 10元 下属分级基金的限制定期定额投资金额 1美元 10元 1美元 10元 10元 （2）针对在建信基金直销渠道投资建信纳斯达克100指数型证券投资基金（QDII）人民币份额（基金代码：539001（A类）、012752（C类））的情况，如投资者单日单个基金账户单笔或多笔累计申购、定投金额高于50元（不同份额分别计算），本基金管理人有权拒绝高于50元的部分金额。";
+  assert.deepEqual(ccb.parseAmount(noticeText, { code: "023422", currency: "CNY" }), { amount: 10, currency: "CNY" });
+  assert.deepEqual(ccb.parseAmount(noticeText, { code: "012752", currency: "CNY" }), { amount: 50, currency: "CNY" });
+  const page = (items) => ({ bytes: Buffer.from(JSON.stringify({ data: { content: items } })), contentType: "application/json" });
+  const health = { candidatesDiscovered: 0, newNotices: 0, parsedNotices: 0, rejectedNotices: 0, conflicts: 0, cacheFallbacks: 0, staleTimelines: 0, timelines: [] };
+  const context = { observedAt: "2026-12-11T02:00:00Z", warnings: [], timeoutMs: 10, noticeHealth: health,
+    fetchResource: async (url) => {
+      if (url.includes("/website/v1/api/fund/notice")) return { ...page([
+        { date: "2026-12-11", cntId: 307782, title: "建信纳斯达克100指数型证券投资基金（QDII）T类基金份额暂停大额申购、定期定额投资公告" },
+        { date: "2026-08-19", cntId: 303656, title: "建信纳斯达克100指数型证券投资基金（QDII）暂停大额申购、定期定额投资公告" }
+      ]), finalUrl: url };
+      if (url.endsWith(".html")) return { bytes: Buffer.from('<a href="/resource/notice/current.doc">附件</a>'), contentType: "text/html", finalUrl: url };
+      return { bytes: Buffer.from(noticeText), contentType: "text/html", finalUrl: "https://www.ccbfund.cn/resource/notice/current.html" };
+    } };
+  const rows = await ccb.collect({ code: "023422", name: "建信纳指D", manager: "建信基金", currency: "CNY", shareClass: "D",
+    officialSources: [{ url: "https://www.ccbfund.cn/website/v1/api/fund/notice?fundCode=023422&page=1", kind: "notice-index" }] }, context);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].status, "limited");
+  assert.equal(rows[0].limitAmount, 10);
+  assert.equal(rows[0].shareClass, "D");
+  assert.equal(rows[0].effectiveDate, "2026-08-20");
+  assert.equal(rows[0].reliability.grade, "B");
+});
+
 test("Ccb keeps the A/C limit when the newest notice only covers the T class", async () => {
   const ccb = require("../src/adapters/ccb");
   const noticeText = "建信纳斯达克100指数型证券投资基金（QDII）暂停大额申购、定期定额投资公告 公告送出日期：2026年8月19日 暂停大额申购起始日 2026年8月20日 下属分级基金的交易代码 012751 539001 012753 012752 023422 下属分级基金的限制申购金额 1美元 10元 1美元 10元 10元 （2）针对在建信基金直销渠道投资建信纳斯达克100指数型证券投资基金（QDII）人民币份额（基金代码：539001（A类）、012752（C类））的情况，如投资者单日单个基金账户单笔或多笔累计申购、定投金额高于50元（不同份额分别计算），本基金管理人有权拒绝高于50元的部分金额。";
