@@ -23,6 +23,28 @@ function effectiveTime(value) {
   return Number.isFinite(parsed) ? parsed : Number.NEGATIVE_INFINITY;
 }
 
+// Exchange snapshots only change while the A-share session runs. Outside it a failed fetch
+// is expected, not an incident, so it must not append a fresh warning or another copy of the
+// same note on every scheduled run (the payload used to carry four identical notes per quote).
+const ONSITE_SESSION = { openMinute: 9 * 60 + 25, closeMinute: 15 * 60 + 35 };
+const beijingClock = new Intl.DateTimeFormat("en-US", {
+  timeZone: "Asia/Shanghai", weekday: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23"
+});
+
+function inOnsiteSession(instant: string | Date): boolean {
+  const date = instant instanceof Date ? instant : new Date(instant);
+  if (Number.isNaN(date.getTime())) return false;
+  const parts = beijingClock.formatToParts(date);
+  const value = (type: string) => parts.find((part) => part.type === type)?.value || "";
+  if (["Sat", "Sun"].includes(value("weekday"))) return false;
+  const minutes = Number(value("hour")) * 60 + Number(value("minute"));
+  return minutes >= ONSITE_SESSION.openMinute && minutes <= ONSITE_SESSION.closeMinute;
+}
+
+function uniqueNotes(notes: string[] = []): string[] {
+  return [...new Set(notes.filter((note) => Boolean(note)))];
+}
+
 function prefersEvidence(row: Observation, prior: Observation): boolean {
   const pending = (item: Observation) => item.status === "unknown" && item.source?.kind === "notice-pending";
   if (pending(row) !== pending(prior)) {
@@ -135,6 +157,7 @@ function stableSnapshot(
   // A failed on-exchange fetch must not overwrite the last trusted A-C quote: keep the
   // prior value, mark it carriedForward and keep its original observedAt so the payload
   // never passes an old number off as a current one.
+  const onsiteSession = inOnsiteSession(observedAt);
   const stableQuotes = quotes.map((quote) => {
     const prior = before.quotesByCode?.[quote.code];
     if (quote.reliability?.grade === "D" && prior && prior.reliability?.grade !== "D") {
@@ -142,7 +165,12 @@ function stableSnapshot(
         ...prior,
         linksOtcCode: quote.linksOtcCode,
         carriedForward: true,
-        notes: [...(prior.notes || []), "Onsite data fetch failed this run; carried forward the last trusted value."]
+        // Counting the carry instead of appending another copy of the same sentence keeps
+        // the payload honest: four failed runs used to mean four identical notes.
+        carriedRuns: Number(prior.carriedRuns || 0) + (onsiteSession ? 1 : 0),
+        notes: uniqueNotes([...(prior.notes || []), onsiteSession
+          ? "Onsite data fetch failed during the trading session; carried forward the last trusted value."
+          : "Outside the A-share session; kept the last trusted quote without re-fetching premium data."])
       };
     }
     return quote;
@@ -238,11 +266,16 @@ async function run(config: MonitorConfig, options: { observedAt?: string; fetchR
   }
   let fetchedQuotes: QuoteObservation[] = onsite?.quotes || [];
   let closeByDate = onsite?.closeByDate || before?.closeByDate || {};
+  const onsiteSession = inOnsiteSession(observedAt);
   if (onsiteEnabled && !onsite && before?.quotes?.length) {
+    const note = onsiteSession
+      ? "Onsite collection failed during the trading session; carried forward the last trusted value."
+      : "Outside the A-share session; kept the last trusted quote without re-fetching premium data.";
     fetchedQuotes = before.quotes.map((quote) => ({
       ...quote,
       carriedForward: true,
-      notes: [...(quote.notes || []), "Onsite collection failed this run; carried forward the last trusted value."]
+      carriedRuns: Number(quote.carriedRuns || 0) + (onsiteSession ? 1 : 0),
+      notes: uniqueNotes([...(quote.notes || []), note])
     }));
     warnings.push(`onsite collection failed; carried forward ${fetchedQuotes.length} last trusted quote(s)`);
   }
@@ -284,7 +317,9 @@ async function run(config: MonitorConfig, options: { observedAt?: string; fetchR
   const heldHoldings = fetchedHoldings.filter((item) => item.reliability?.grade === "D" && before?.holdingsByFund?.[item.fundCode]?.reliability?.grade !== "D").length;
   if (heldHoldings) warnings.push(`${heldHoldings} degraded holdings record(s) reused the last trusted holdings snapshot`);
   const carriedQuotes = (snapshot.quotes || []).filter((quote) => quote.carriedForward === true).length;
-  if (carriedQuotes) warnings.push(`${carriedQuotes} onsite quote(s) failed this run and the last trusted values were carried forward`);
+  // Carrying a close price overnight is the normal path, not a warning; only a fetch that fails
+  // while the exchange is live means the premium data is actually missing.
+  if (carriedQuotes && onsiteSession) warnings.push(`${carriedQuotes} onsite quote(s) failed this run and the last trusted values were carried forward`);
   try { payload.notification = await notify(payload, config.notifications || {}); }
   catch (error) { payload.notification = { sent: false, reason: "webhook-error", message: error.message }; warnings.push(`notification failed: ${error.message}`); }
   if (options.save !== false) saveRun(outputDir, payload, config.historyLimit || 180);

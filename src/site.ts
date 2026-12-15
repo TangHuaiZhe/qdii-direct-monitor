@@ -3,8 +3,31 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { renderFundHtml, renderOnsiteFundHtml } = require("./report");
+const { buildTimelines, summarizeSnapshot } = require("./timeline");
 
 const SITE_URL = "https://tanghuaizhe.github.io/qdii-direct-monitor/";
+// History files are full snapshots (several hundred KB each). Read the newest slice and keep
+// only the condensed per-fund points, so a 30-day timeline costs a few MB instead of hundreds.
+const HISTORY_FILES = 150;
+
+function loadTimelines(dataDir) {
+  const historyDir = path.join(dataDir, "history");
+  let files: string[] = [];
+  try {
+    files = fs.readdirSync(historyDir).filter((file) => file.endsWith(".json")).sort();
+  } catch {
+    return {};
+  }
+  const summaries: any[] = [];
+  for (const file of files.slice(-HISTORY_FILES)) {
+    try {
+      summaries.push(summarizeSnapshot(JSON.parse(fs.readFileSync(path.join(historyDir, file), "utf8"))));
+    } catch {
+      // One unreadable history file must not take the whole site build down.
+    }
+  }
+  return buildTimelines(summaries);
+}
 
 function escapeXml(value) {
   return String(value).replace(/[<>&'"]/g, (character) => ({
@@ -33,12 +56,13 @@ function buildSite(options: any = {}) {
   fs.copyFileSync(socialImage, path.join(siteDir, "og.png"));
   fs.writeFileSync(path.join(siteDir, ".nojekyll"), "", "utf8");
   const payload: any = JSON.parse(fs.readFileSync(jsonSource, "utf8"));
-  const fundCodes = [...new Set((payload.rows || [])
+  const timelines: Record<string, any> = loadTimelines(dataDir);
+  const fundCodes = [...new Set<string>((payload.rows || [])
     .map((row) => String(row.fundCode || ""))
     .filter((code) => /^\d{6}$/.test(code)))]
     .sort();
   for (const code of fundCodes) {
-    const html = renderFundHtml(payload, code, SITE_URL);
+    const html = renderFundHtml(payload, code, SITE_URL, timelines[code] || null);
     if (!html) continue;
     const detailPath = path.join(siteDir, "funds", code, "index.html");
     fs.mkdirSync(path.dirname(detailPath), { recursive: true });
@@ -112,4 +136,4 @@ function buildSite(options: any = {}) {
 
 if (require.main === module) console.log(JSON.stringify(buildSite(), null, 2));
 
-module.exports = { buildSite };
+module.exports = { buildSite, loadTimelines };

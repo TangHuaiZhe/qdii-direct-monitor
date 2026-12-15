@@ -4,8 +4,11 @@ const { normalizeExtractedText, parseLimitEvent } = require("../parser");
 const { updateNoticeTimeline } = require("../notice-events");
 
 const API_URL = "https://www.dcfund.com.cn/servlet/json";
-const PRODUCT_URL = (code) => `https://download.dcfund.com.cn/main/fund/productdetail/index.shtml?product_code=${code}`;
-const REFERER_URL = (code) => `https://www.dcfund.com.cn/main/fund/productdetail/index.shtml?product_code=${code}`;
+// The base adapter hands both `defaultSource` and `detailSource` the whole fund object
+// (`resolve(fund)`), so these helpers must read `fund.code`; taking a bare code published
+// "...?product_code=[object Object]" as the sales entry.
+const PRODUCT_URL = (fund) => `https://download.dcfund.com.cn/main/fund/productdetail/index.shtml?product_code=${fund.code}`;
+const REFERER_URL = (fund) => `https://www.dcfund.com.cn/main/fund/productdetail/index.shtml?product_code=${fund.code}`;
 
 function decodeNotices(payload) {
   const records = payload?.results?.[0]?.data;
@@ -62,7 +65,7 @@ adapter.collect = async function collect(fund, context) {
       headers: {
         "content-type": "application/x-www-form-urlencoded",
         origin: "https://www.dcfund.com.cn",
-        referer: REFERER_URL(fund.code),
+        referer: REFERER_URL(fund),
         "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/120 Safari/537.36"
       }
     });

@@ -343,3 +343,44 @@ test("a degraded duplicate cannot displace a trusted carried value for the same 
   assert.equal(snapshot.rows[0].status, "limited");
   assert.equal(snapshot.rows[0].limitAmount, 10);
 });
+
+function onsiteQuote(overrides = {}) {
+  return {
+    code: "513100", name: "纳指ETF", manager: "国泰基金", index: "nasdaq100", exchange: "SSE", vehicle: "ETF", currency: "CNY",
+    price: 2.055, priceAt: "2026-12-14T15:00:00+08:00", priceDate: "2026-12-14", priceSource: "official",
+    refNav: 2.055, refNavKind: "iopv", refNavDate: "2026-12-14", nav: 2.055, navDate: "2026-12-14",
+    premiumLivePct: 0, premiumLiveBasis: "iopv", premiumCalibratedPct: 0, calibratedForDate: "2026-12-14",
+    turnoverCny: 1, applyStatus: "场内买入", linksOtcCode: null,
+    reliability: { grade: "A", reason: "official exchange reference NAV" }, sources: [],
+    observedAt: "2026-12-14T15:00:00+08:00", notes: [], ...overrides
+  };
+}
+
+test("a repeated in-session onsite failure counts the carry instead of duplicating the note", () => {
+  const before = buildSnapshot("2026-12-14T07:00:00.000Z", [], [], [], [onsiteQuote()]);
+  const failed = onsiteQuote({ price: null, reliability: { grade: "D", reason: "fetch failed" }, observedAt: "2026-12-15T01:30:00.000Z" });
+  const first = stableSnapshot("2026-12-15T01:30:00.000Z", [], before, [], [], [failed]);
+  const second = stableSnapshot("2026-12-15T02:00:00.000Z", [], first, [], [], [failed]);
+  assert.equal(second.quotes.length, 1);
+  assert.equal(second.quotes[0].carriedForward, true);
+  assert.equal(second.quotes[0].carriedRuns, 2);
+  assert.equal(second.quotes[0].notes.filter((note) => /carried forward the last trusted value/.test(note)).length, 1);
+  assert.equal(second.quotes[0].notes.length, 1);
+});
+
+test("an out-of-session onsite failure is not counted as a trading-session miss", () => {
+  const before = buildSnapshot("2026-12-15T07:00:00.000Z", [], [], [], [onsiteQuote()]);
+  const failed = onsiteQuote({ price: null, reliability: { grade: "D", reason: "fetch failed" }, observedAt: "2026-12-15T12:27:00.000Z" });
+  const after = stableSnapshot("2026-12-15T12:27:00.000Z", [], before, [], [], [failed]);
+  assert.equal(after.quotes[0].carriedForward, true);
+  assert.ok(!after.quotes[0].carriedRuns, "out-of-session carry must not inflate carriedRuns");
+  assert.match(after.quotes[0].notes.join(" "), /Outside the A-share session/);
+});
+
+test("a weekend onsite failure is treated as out of session", () => {
+  const before = buildSnapshot("2026-12-12T07:00:00.000Z", [], [], [], [onsiteQuote()]);
+  const failed = onsiteQuote({ price: null, reliability: { grade: "D", reason: "fetch failed" }, observedAt: "2026-12-12T02:00:00.000Z" });
+  const after = stableSnapshot("2026-12-12T02:00:00.000Z", [], before, [], [], [failed]);
+  assert.ok(!after.quotes[0].carriedRuns);
+  assert.match(after.quotes[0].notes.join(" "), /Outside the A-share session/);
+});

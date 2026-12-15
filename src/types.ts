@@ -305,6 +305,8 @@ export interface QuoteObservation {
   observedAt: string;
   notes: string[];
   carriedForward?: boolean;
+  /** How many trading-session runs have reused this quote instead of fetching a fresh one. */
+  carriedRuns?: number;
 }
 
 export interface PremiumSummary {

@@ -657,16 +657,46 @@ function renderFundHtmlWithoutHoldings(payload, code, baseUrl = "https://tanghua
   return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(fund.fundName)} ${escapeHtml(code)}｜申购额度与费率</title><meta name="description" content="${escapeHtml(description)}"><link rel="canonical" href="${escapeHtml(url)}"><meta property="og:type" content="article"><meta property="og:title" content="${escapeHtml(fund.fundName)} ${escapeHtml(code)}｜申购额度与费率"><meta property="og:description" content="${escapeHtml(description)}"><meta property="og:url" content="${escapeHtml(url)}"><meta property="og:image" content="${escapeHtml(baseUrl.replace(/\/$/, "/og.png"))}"><script type="application/ld+json">${jsonLd({ "@context": "https://schema.org", "@type": "Dataset", name: `${fund.fundName}申购额度与费率`, description, url, identifier: code, dateModified: payload.observedAt, isPartOf: { "@type": "WebSite", name: "QDII Monitor", url: baseUrl } })}</script><style>${DETAIL_CSS}</style>${analyticsSnippet()}</head><body><main class="page"><a class="back" href="../../">← 返回基金列表</a><p class="crumb">QDII Monitor / ${escapeHtml(indexLabel)} / ${escapeHtml(code)}</p><section class="hero"><span class="code">${escapeHtml(code)}</span><h1>${escapeHtml(fund.fundName)}</h1><p>${escapeHtml(fund.manager)} · <span class="strategy-badge strategy-${escapeHtml(fund.strategy || "unknown")}">${escapeHtml(fundStrategy)}</span>基金 · 更新时间 ${escapeHtml(observed)}</p><div class="metric"><div><strong>${escapeHtml(amountLabel(direct))}</strong><span>最高可信直销额度</span></div><div><strong>${escapeHtml(amountLabel(agency))}</strong><span>代销额度</span></div><div class="fee-metric"><strong class="fee fee-${band.key}">${escapeHtml(feeLabel(fee?.annualRate))}</strong><span>年综合费率 · ${escapeHtml(band.label)}</span></div></div>${detailActions ? `<div class="sales-actions" aria-label="基金销售网站入口">${detailActions}</div>` : ""}</section>${noticeSourcesSection}<section class="card"><h2>渠道与证据</h2><div class="table-wrap"><table><thead><tr><th>关系</th><th>入口</th><th>状态</th><th>每日额度</th><th>可靠性 / 来源</th></tr></thead><tbody>${channelRows}</tbody></table></div></section><section class="card"><h2>费率拆分</h2>${fee ? `<p class="fee fee-${band.key}">年综合费率 ${escapeHtml(feeLabel(fee.annualRate))}（${escapeHtml(band.label)}）</p><p class="muted">管理费 ${escapeHtml(feeLabel(fee.managementRate))} + 托管费 ${escapeHtml(feeLabel(fee.custodyRate))} + 销售服务费 ${escapeHtml(feeLabel(fee.salesServiceRate))}</p>${safeSourceLink(fee.source, "查看费率来源")}` : `<p>费率待核验。</p>`}</section><p class="muted">综合费率为年度运作费用合计，不包含因渠道、金额和持有期不同而变化的申购费、赎回费。数据仅供核验，不构成投资建议。</p></main></body></html>`;
 }
 
-function renderFundHtml(payload, code, baseUrl = "https://tanghuaizhe.github.io/qdii-direct-monitor/") {
+function timelinePointCell(point) {
+  if (!point) return `<span class="muted">—</span>`;
+  const status = `<span class="tl-status tl-${escapeHtml(point.status)}">${escapeHtml(statusLabel(point.status))}</span>`;
+  return point.status === "limited" ? `${status}<span class="tl-amount">${escapeHtml(amountLabel(point))}</span>` : status;
+}
+
+function timelineEventText(event) {
+  const label = (point, empty) => point
+    ? `${statusLabel(point.status)}${point.status === "limited" ? ` ${amountLabel(point)}` : ""}`
+    : empty;
+  return `${channelLabel(event.channel)}：${label(event.before, "无记录")} → ${label(event.after, "已移除")}`;
+}
+
+function timelineSectionHtml(timeline) {
+  const days = (timeline?.days || []).slice(-10);
+  const events = (timeline?.events || []).slice(0, 8);
+  if (days.length < 2 && !events.length) return "";
+  const rows = days.slice().reverse()
+    .map((day) => `<tr><td>${escapeHtml(day.date.slice(5))}</td><td>${timelinePointCell(day.direct)}</td><td>${timelinePointCell(day.agency)}</td></tr>`)
+    .join("");
+  const eventItems = events
+    .map((event) => `<li><time datetime="${escapeHtml(event.at)}">${escapeHtml(event.date.slice(5))}</time><span>${escapeHtml(timelineEventText(event))}</span></li>`)
+    .join("");
+  return `<section class="card" id="quota-timeline"><h2>额度变化时间线</h2><p class="muted">按北京时间汇总最近 ${(timeline.days || []).length} 个数据日（${escapeHtml(timeline.firstDate)} 至 ${escapeHtml(timeline.lastDate)}）；每个数据日取当日最后一次抓取，D 级失败不参与比较。</p>${eventItems ? `<ul class="tl-events">${eventItems}</ul>` : `<p class="muted">这段时间没有可信的直销/代销额度变化。</p>`}<div class="table-wrap"><table class="tl-table"><thead><tr><th>日期</th><th>直销（最高可信）</th><th>代销</th></tr></thead><tbody>${rows}</tbody></table></div></section>`;
+}
+
+function renderFundHtml(payload, code, baseUrl = "https://tanghuaizhe.github.io/qdii-direct-monitor/", timeline = null) {
   const html = renderFundHtmlWithoutHoldings(payload, code, baseUrl);
   if (!html) return null;
   const holding = (payload.holdings || []).find((item) => item.fundCode === code);
   return html.replace(
     `<section class="card"><h2>渠道与证据</h2>`,
     `${holdingsSectionHtml(holding)}<section class="card"><h2>渠道与证据</h2>`
+  ).replace(
+    // Current quota first, then how it moved: the timeline reads as the history of the table above.
+    `<section class="card"><h2>费率拆分</h2>`,
+    `${timelineSectionHtml(timeline)}<section class="card"><h2>费率拆分</h2>`
   ).replace("年综合费率及来源。", "年综合费率、十大持仓及来源。").replace(
     "</style>",
-    `.holdings-table{min-width:0}.holdings-table td:nth-child(1){width:58px}.holdings-table td:nth-child(5),.holdings-table th:nth-child(5){text-align:right;white-space:nowrap}@media(max-width:650px){.holdings-table th:nth-child(4),.holdings-table td:nth-child(4){display:none}.holdings-table th,.holdings-table td{padding-left:6px;padding-right:6px}}</style>`
+    `.holdings-table{min-width:0}.holdings-table td:nth-child(1){width:58px}.holdings-table td:nth-child(5),.holdings-table th:nth-child(5){text-align:right;white-space:nowrap}.tl-events{list-style:none;padding:0;margin:0 0 12px}.tl-events li{display:flex;gap:10px;padding:7px 0;border-bottom:1px dashed var(--line);font-size:12.5px}.tl-events time{color:var(--muted);font-variant-numeric:tabular-nums;min-width:42px}.tl-status{display:inline-block;border-radius:999px;padding:1px 7px;font-size:11px;font-weight:700;background:#eef0ee;color:#667068}.tl-open{background:var(--green-soft);color:var(--green)}.tl-limited{background:#e8f2ff;color:var(--blue)}.tl-suspended{background:#fdeaea;color:#9a2f36}.tl-amount{margin-left:6px;font-weight:700;font-variant-numeric:tabular-nums}.tl-table{min-width:0}@media(max-width:650px){.holdings-table th:nth-child(4),.holdings-table td:nth-child(4){display:none}.holdings-table th,.holdings-table td{padding-left:6px;padding-right:6px}}</style>`
   );
 }
 
@@ -794,4 +824,4 @@ ${onsiteSectionHtml(payload)}
 </script><script>${ONSITE_SCRIPT}</script></body></html>`;
 }
 
-module.exports = { aggregateStatus, amountLabel, analyticsSnippet, channelLabel, escapeHtml, feeBand, feeLabel, formatPremium, onsiteSectionHtml, purchaseSummaryHtml, rankPurchasableFunds, reliabilityReasonLabel, renderFundHtml, renderHtml, renderOnsiteFundHtml, statusLabel, strategyLabel };
+module.exports = { aggregateStatus, amountLabel, analyticsSnippet, channelLabel, escapeHtml, feeBand, feeLabel, formatPremium, onsiteSectionHtml, purchaseSummaryHtml, rankPurchasableFunds, reliabilityReasonLabel, renderFundHtml, renderHtml, renderOnsiteFundHtml, statusLabel, strategyLabel, timelineSectionHtml };

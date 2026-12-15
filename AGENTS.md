@@ -56,6 +56,10 @@
 - 支付宝、银行和券商只能使用带 `verifiedAt`、`expiresAt` 的人工记录；过期后必须自动失效。
 - 场内价格与参考净值以交易所官方行情为主源：上交所 `yunhq.sse.com.cn` 仅提供 HTTP（白名单例外），深交所 `www.szse.cn` 使用 HTTPS；东方财富公开接口只用于净值日期、申购状态和回退，并据此降级。LOF 无 IOPV，使用已公布单位净值作分母。
 - 校准溢价优先使用 `closeByDate` 保存的历史官方收盘价；交易所行情在部分网络环境不可达时，可保存第三方公开行情收盘价，但该条 quote 必须维持较低等级；缺少对应估值日数据时必须留空，不得用实时口径顶替。
+- 场内只用“交易时段是否成功抓取”来判定事故：北京时间工作日 09:25–15:35 之外的失败属于正常状态（收盘后行情本就不再变动），只沿用上一次可信值并写一条“非交易时段未刷新”的说明，不加告警、不累加沿用次数。时段的判定在 `src/collector.ts` 的 `inOnsiteSession`。
+- 沿用只累计次数，不复制文本：`QuoteObservation.carriedRuns` 记录交易时段内连续沿用的次数，`notes` 走 `uniqueNotes` 去重；payload 里同一个 quote 不允许出现两条相同说明（2026-12-15 线上快照曾每条 quote 挂着 4 条重复的“Onsite data fetch failed”）。
+- adapter 的 `defaultSource` / `detailSource` 收到的是整个 fund 对象（`resolve(fund)`），不是裸代码；写成 `(code) => ...${code}` 会让站点输出 `product_code=[object Object]` 这种看似合法、实际打不开的入口（大成 2026-12-15 之前即如此）。`tests/adapter.test.ts` 断言每个 `salesUrl` 必须含自身六位代码。
+- 额度时间线由 `src/timeline.ts` 从 `data/history/` 现场汇总：每个北京时间数据日取当日最后一次，D 级与 `carriedForward` 行不参与（它们不是当天真实抓取），相邻重复的同一变更只保留一次；只在 `npm run build:site` 时计算，不写回 `latest.json`，避免把小程序的公开载荷撑大。
 
 ## 修改约束
 

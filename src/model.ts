@@ -123,8 +123,11 @@ function normalizeQuote(input: unknown): QuoteObservation {
     reliability: candidate.reliability,
     sources: Array.isArray(candidate.sources) ? candidate.sources : [],
     observedAt: candidate.observedAt || new Date().toISOString(),
-    notes: Array.isArray(candidate.notes) ? candidate.notes : [],
-    carriedForward: candidate.carriedForward === true
+    // Duplicated notes are pure noise: the same carry-forward sentence used to be appended
+    // once per scheduled run, inflating the published payload and the detail page.
+    notes: Array.isArray(candidate.notes) ? [...new Set(candidate.notes.filter((note) => typeof note === "string" && note))] : [],
+    carriedForward: candidate.carriedForward === true,
+    ...(Number(candidate.carriedRuns) > 0 ? { carriedRuns: Number(candidate.carriedRuns) } : {})
   };
 }
 

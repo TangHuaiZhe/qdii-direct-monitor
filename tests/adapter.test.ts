@@ -253,6 +253,9 @@ test("every configured fund has a secure official direct website entry", () => {
     assert.equal(parsed.protocol, fund.adapter === "baoying" ? "http:" : "https:", fund.code);
     assert.ok(adapter.allowedHosts.some((host) => parsed.hostname === host || parsed.hostname.endsWith(`.${host}`)), `${fund.code} ${parsed.hostname}`);
     assert.doesNotMatch(parsed.pathname, /\.pdf$/i, fund.code);
+    // A helper that expects a bare code but receives the fund object renders
+    // "product_code=[object Object]" as a working URL — valid to `new URL`, useless to a buyer.
+    assert.ok(decodeURIComponent(parsed.href).includes(fund.code), `${fund.code} sales entry must reference its own fund code: ${salesUrl}`);
   }
 });
 
