@@ -734,7 +734,7 @@ function noticeHealthSectionHtml(noticeHealth) {
   return `<details class="notice" id="notice-health"><summary>公告发现异常（${issues.length}）</summary><ul>${items}</ul></details>`;
 }
 
-const NETWORK_WARNING = /(ETIMEDOUT|ENOTFOUND|EAI_AGAIN|ECONNRESET|ECONNREFUSED|socket hang up|fetch failed|timed out|HTTP \d{3})/i;
+const NETWORK_WARNING = /(ETIMEDOUT|ENOTFOUND|EAI_AGAIN|ECONNRESET|ECONNREFUSED|EHOSTUNREACH|EPIPE|UND_ERR_SOCKET|UND_ERR_CONNECT|other side closed|socket hang up|fetch failed|timed out|HTTP \d{3})/i;
 
 /** 抓取告警按“会不会动到已发布数值”归类：网络/反爬失败只说明这次没抓到，
  *  解析失败与来源缺失才会让某个字段从可信退回未知；沿用上次可信值单独计数。 */
@@ -751,13 +751,17 @@ function classifyWarnings(warnings = []) {
   return buckets;
 }
 
-function warningFundCodes(warnings = []) {
-  const codes = [];
+/** 告警里能定位到哪只基金：优先六位代码，没有代码时退回到冒号前的名称片段
+ *  （如“天弘标普500 holdings”），避免页面只剩一个数字却不知道找谁核对。 */
+function warningLabels(warnings = []) {
+  const labels = [];
   for (const warning of warnings) {
-    const match = String(warning).match(/(?:^|[^\d])(\d{6})(?:[^\d]|$)/);
-    if (match && !codes.includes(match[1])) codes.push(match[1]);
+    const text = String(warning);
+    const match = text.match(/(?:^|[^\d])(\d{6})(?:[^\d]|$)/);
+    const label = match ? match[1] : text.split(":")[0].replace(/\s+(fees|holdings|onsite.*|direct|agency)$/i, "").trim();
+    if (label && label.length <= 24 && !labels.includes(label)) labels.push(label);
   }
-  return codes;
+  return labels;
 }
 
 /** 页面只留一行“这次有哪些数据没拿到结果”，逐条告警写运行日志 data/latest.warnings.log。
@@ -773,9 +777,9 @@ function warningsSummaryHtml(warnings = []) {
   if (buckets.other.length) parts.push(`其他 ${buckets.other.length}`);
   if (buckets.carry.length) parts.push(`沿用上次可信值 ${buckets.carry.length}`);
   if (buckets.network.length) parts.push(`网络/反爬 ${buckets.network.length}`);
-  const codes = warningFundCodes(actionable);
-  const codesHtml = codes.length ? ` 涉及 ${codes.slice(0, 6).map(escapeHtml).join("、")}${codes.length > 6 ? " 等" : ""}。` : "";
-  return `<p class="fetch-status"><strong>本次有 ${actionable.length} 项数据没拿到结果</strong>：${parts.join(" · ")}。${codesHtml}逐条明细见运行日志 latest.warnings.log。</p>`;
+  const labels = warningLabels(actionable);
+  const labelsHtml = labels.length ? ` 涉及 ${labels.slice(0, 6).map(escapeHtml).join("、")}${labels.length > 6 ? " 等" : ""}。` : "";
+  return `<p class="fetch-status"><strong>本次有 ${actionable.length} 项数据没拿到结果</strong>：${parts.join(" · ")}。${labelsHtml}逐条明细见运行日志 latest.warnings.log。</p>`;
 }
 
 function renderHtml(payload) {

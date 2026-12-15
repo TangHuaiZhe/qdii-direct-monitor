@@ -705,3 +705,15 @@ test("pure network or anti-bot failures do not take up page space", () => {
   assert.doesNotMatch(html, /class="fetch-status"/);
   assert.doesNotMatch(html, /抓取提示/);
 });
+
+test("socket-level failures count as network and named sources stay identifiable", () => {
+  const html = renderHtml(payload({ warnings: [
+    "019524 huataipb: other side closed (UND_ERR_SOCKET)",
+    "天弘标普500 holdings: holdings payload was not safely parsed"
+  ] }));
+  assert.match(html, /本次有 1 项数据没拿到结果/);
+  assert.match(html, /解析失败 1/);
+  assert.match(html, /网络\/反爬 1/);
+  assert.doesNotMatch(html, /其他 \d/);
+  assert.match(html, /涉及 天弘标普500/);
+});
