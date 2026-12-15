@@ -1,0 +1,64 @@
+name: Refresh data when stale
+
+# GitHub 会漏掉 schedule，公开仓库尤其明显：2026-12-13、12-14 两天 pages.yml 的定时批次整批没触发，
+# 线上数据停在 12-12。这个工作流不抓数据，只做一件事：工作日白天每小时检查一次线上
+# latest.json 的 observedAt，如果当天（北京时间）还没有任何成功发布，就手动派发 pages.yml。
+# 一旦当天有成功发布就什么都不做，不会重复触发。
+
+on:
+  workflow_dispatch:
+  schedule:
+    # 每小时第 17 分检查一次，错开整点高峰；是否动作由下面的时段判断决定。
+    - cron: "17 * * * *"
+
+permissions:
+  contents: read
+  actions: write
+
+concurrency:
+  group: refresh-if-stale
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger a refresh when today has no successful publish
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          WORKFLOW: pages.yml
+        run: |
+          set -euo pipefail
+          export TZ=Asia/Shanghai
+          hour="$(date +%-H)"
+          weekday="$(date +%u)"
+          if [ "$weekday" -gt 5 ]; then
+            echo "weekend; nothing to do"
+            exit 0
+          fi
+          if [ "$hour" -lt 9 ] || [ "$hour" -gt 20 ]; then
+            echo "outside the working-hour window (Beijing ${hour}:00); nothing to do"
+            exit 0
+          fi
+          url="https://tanghuaizhe.github.io/qdii-direct-monitor/latest.json?t=$(date +%s)"
+          if ! body="$(curl -fsS --max-time 30 "$url")"; then
+            echo "published snapshot is unreachable; dispatching $WORKFLOW"
+            gh workflow run "$WORKFLOW" --repo "$REPO" --ref main
+            exit 0
+          fi
+          published="$(printf '%s' "$body" | node -e 'let s="";process.stdin.on("data",(c)=>s+=c);process.stdin.on("end",()=>{try{const d=JSON.parse(s);process.stdout.write(String(d.observedAt||""))}catch{process.stdout.write("")}})')"
+          if [ -z "$published" ]; then
+            echo "published snapshot has no observedAt; dispatching $WORKFLOW"
+            gh workflow run "$WORKFLOW" --repo "$REPO" --ref main
+            exit 0
+          fi
+          published_day="$(date -d "$published" +%F)"
+          today="$(date +%F)"
+          echo "published observedAt=$published (Beijing date $published_day), today=$today"
+          if [ "$published_day" = "$today" ]; then
+            echo "data was already published today; no refresh needed"
+            exit 0
+          fi
+          echo "no publish today yet; dispatching $WORKFLOW"
+          gh workflow run "$WORKFLOW" --repo "$REPO" --ref main
