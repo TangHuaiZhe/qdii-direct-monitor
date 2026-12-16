@@ -58,6 +58,19 @@ test("confirmation events preserve the restriction and refresh its evidence", ()
   assert.equal(result.state.event.sourceUrl, confirmation.sourceUrl);
 });
 
+test("a 继续暂停 reminder keeps the original restriction start date", () => {
+  // 广发 2026-11-26 提示性公告只说“继续暂停”，没有起始日；真实暂停自 2026-09-10 起。
+  const suspend = event({ action: "suspend-all", amount: null, effectiveAt: "2026-09-10", publishedAt: "2026-09-10", sourceUrl: "https://www.gffunds.com.cn/suspend-usd.pdf" });
+  const reminder = event({ action: "confirm-restriction", amount: null, effectiveAt: "2026-11-26", publishedAt: "2026-11-26", sourceUrl: "https://www.gffunds.com.cn/continue.pdf" });
+  const result = reduceLimitEvents([suspend, reminder]);
+  assert.equal(result.state.status, "suspended");
+  assert.equal(result.state.since, "2026-09-10");
+  assert.equal(result.state.event.sourceUrl, reminder.sourceUrl);
+  // 一条孤立的“继续暂停”没有可继承的起始日，只能保持 unknown。
+  const lonely = reduceLimitEvents([reminder]);
+  assert.equal(lonely.state.status, "unknown");
+});
+
 test("event cache remembers rejected sources without creating events", () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "qdii-rejected-"));
   try {

@@ -128,6 +128,21 @@ test("formats USD limits independently", () => {
   assert.equal(feeLabel(0.8), "0.80%");
 });
 
+test("explains the dealer-channel caveat on USD share detail pages only", () => {
+  const base = payload().rows[0];
+  const usd = payload({ rows: [
+    { ...base, fundCode: "012751", fundName: "建信纳斯达克100指数（QDII）A美元现汇", currency: "USD", shareClass: "A",
+      channel: { kind: "direct", access: "all" }, status: "limited", limitAmount: 1, effectiveDate: "2026-09-10" },
+    { ...base, fundCode: "012751", fundName: "建信纳斯达克100指数（QDII）A美元现汇", currency: "USD", shareClass: "A",
+      channel: { kind: "agency", access: "eastmoney", name: "天天基金" }, status: "suspended", limitAmount: null }
+  ] });
+  const usdHtml = renderFundHtml(usd, "012751");
+  assert.match(usdHtml, /美元现汇份额通常只在本公司直销渠道销售/);
+  assert.match(usdHtml, /只约束该渠道/);
+  assert.match(usdHtml, /1 美元/);
+  assert.doesNotMatch(renderFundHtml(payload(), "040046"), /美元现汇份额通常只在本公司直销渠道销售/);
+});
+
 test("classifies fee color bands at the requested boundaries", () => {
   assert.equal(feeBand(0.8).key, "low");
   assert.equal(feeBand(0.81).key, "normal");

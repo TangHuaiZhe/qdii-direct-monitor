@@ -45,6 +45,7 @@
     "270042": { "portfolioCode": "广发纳指ETF", "sourceCode": "159941", "exposure": "look-through" },
     "000055": { "portfolioCode": "广发纳指ETF", "sourceCode": "159941", "exposure": "look-through" },
     "006479": { "portfolioCode": "广发纳指ETF", "sourceCode": "159941", "exposure": "look-through" },
+    "021778": { "portfolioCode": "广发纳指ETF", "sourceCode": "159941", "exposure": "look-through" },
     "001668": { "portfolioCode": "汇添富全球移动互联混合", "sourceCode": "001668", "exposure": "direct" },
     "005698": { "portfolioCode": "华夏全球科技先锋混合", "sourceCode": "005698", "exposure": "direct" },
     "017091": { "portfolioCode": "景顺长城纳指科技ETF", "sourceCode": "159509", "exposure": "look-through" },
@@ -209,6 +210,11 @@
     {
       "code": "006479", "name": "广发纳斯达克100ETF联接（QDII）人民币C", "manager": "广发基金", "adapter": "gf", "strategy": "passive", "currency": "CNY", "shareClass": "C",
       "officialSources": [{ "url": "https://gfwx.gffunds.com.cn/funds/?fundcode=006479", "kind": "product", "followLinks": true }],
+      "agency": { "eastmoney": true }, "manualChannels": []
+    },
+    {
+      "code": "021778", "name": "广发纳斯达克100ETF联接（QDII）人民币F", "manager": "广发基金", "adapter": "gf", "strategy": "passive", "currency": "CNY", "shareClass": "F",
+      "officialSources": [{ "url": "https://gfwx.gffunds.com.cn/funds/?fundcode=021778", "kind": "product", "followLinks": true }],
       "agency": { "eastmoney": true }, "manualChannels": []
     },
     {

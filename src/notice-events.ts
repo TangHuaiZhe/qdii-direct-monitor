@@ -53,12 +53,14 @@ function reduceLimitEvents(events: LimitEvent[]) {
   }
   let state: any = null;
   for (const event of valid) {
-    if (event.action === "set-limit") state = { status: "limited", limitAmount: event.amount, event };
-    else if (event.action === "suspend-all") state = { status: "suspended", limitAmount: null, event };
-    else if (event.action === "remove-limit") state = { status: "open", limitAmount: null, event };
-    else if (event.action === "resume") state = { status: "unknown", limitAmount: null, event };
+    // `since` keeps the date the current restriction actually started. A "继续暂停" reminder (confirm-restriction)
+    // only refreshes the evidence, so it must not push the displayed effective date forward to its own publish date.
+    if (event.action === "set-limit") state = { status: "limited", limitAmount: event.amount, event, since: event.effectiveAt };
+    else if (event.action === "suspend-all") state = { status: "suspended", limitAmount: null, event, since: event.effectiveAt };
+    else if (event.action === "remove-limit") state = { status: "open", limitAmount: null, event, since: event.effectiveAt };
+    else if (event.action === "resume") state = { status: "unknown", limitAmount: null, event, since: event.effectiveAt };
     else if (state) state = { ...state, event };
-    else state = { status: "unknown", limitAmount: null, event };
+    else state = { status: "unknown", limitAmount: null, event, since: event.effectiveAt };
   }
   return { state, conflict: null };
 }
@@ -176,7 +178,7 @@ async function updateNoticeTimeline(options: {
   const event = state.event;
   return { fundCode: fund.code, fundName: fund.name, manager: fund.manager, index: fund.index || "nasdaq100", strategy: fund.strategy || "unknown",
     currency: event.currency, shareClass: fund.shareClass || "", channel: event.channel, status: state.status, limitAmount: state.limitAmount,
-    accountBasis: "single-fund-account-daily-cumulative", observedAt: context.observedAt, effectiveDate: event.effectiveAt,
+    accountBasis: "single-fund-account-daily-cumulative", observedAt: context.observedAt, effectiveDate: state.since || event.effectiveAt,
     salesUrl: adapter.salesUrl(fund), source: { url: event.sourceUrl, pageUrl: event.sourcePageUrl || undefined, kind: "notice", adapter: adapter.id },
     reliability: { grade: "B", reason: "official notice event timeline; actual logged-in transaction was not tested" }, notes: [] };
 }
