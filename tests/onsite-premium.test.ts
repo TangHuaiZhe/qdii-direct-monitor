@@ -138,6 +138,16 @@ test("degrades to C (but still shows the live value) when the NAV lags the price
   assert.ok(result.notes.some((note) => /lags/.test(note)));
 });
 
+test("accepts a two-trading-day QDII NAV lag when maxNavLagTradingDays is 2", () => {
+  // QDII 投资美股：估值日净值要隔一个交易日才披露，盘中与价格日相差 2 个交易日是常态。
+  const current = evaluatePremium(input({ navDate: "2026-12-15", priceDate: "2026-12-17", settings: { maxNavLagTradingDays: 2 } }));
+  assert.equal(current.reliability.grade, "A");
+  assert.doesNotMatch(current.reliability.reason, /lags/);
+  const older = evaluatePremium(input({ navDate: "2026-12-14", priceDate: "2026-12-17", settings: { maxNavLagTradingDays: 2 } }));
+  assert.equal(older.reliability.grade, "C");
+  assert.match(older.reliability.reason, /lags/);
+});
+
 test("computes the calibrated premium only when the same valuation-day close exists", () => {
   const matched = evaluatePremium(input({
     officialRefNav: 1.9663,

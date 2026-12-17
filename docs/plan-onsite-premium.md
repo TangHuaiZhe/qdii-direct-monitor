@@ -191,7 +191,7 @@ GET https://www.szse.cn/api/market/ssjjhq/getTimeData?marketId=1&code=159941
     "highPremiumPct": 5,
     "minTurnoverCny": 1000000,
     "navMismatchPct": 0.5,
-    "maxNavLagTradingDays": 1,
+    "maxNavLagTradingDays": 2,
     "sources": { "exchangeOfficial": true, "eastmoney": true, "tencent": false }
   },
   "onsiteFunds": [
