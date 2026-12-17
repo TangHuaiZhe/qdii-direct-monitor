@@ -11,6 +11,7 @@ type Verdict = "matched" | "changed" | "changed-date" | "unverified" | "recovere
 interface RowFacts {
   status: string;
   limitAmount: number | null;
+  currency: string;
   effectiveDate: string | null;
   grade: string;
   observedAt: string;
@@ -38,6 +39,7 @@ interface FundVerdict {
   fundName: string;
   shareClass: string;
   manager: string;
+  currency: string;
   direct: Verdict | "absent";
   agency: Verdict | "absent";
   directAmount: number | null;
@@ -51,6 +53,7 @@ interface SpotCheck {
   channel: string;
   status: string;
   amount: number | null;
+  currency: string;
   effectiveDate: string | null;
   grade: string;
   sourceUrl: string;
@@ -87,6 +90,7 @@ function factsOf(row: Observation | undefined | null): RowFacts | null {
   return {
     status: row.status,
     limitAmount: row.limitAmount ?? null,
+    currency: row.currency || "CNY",
     effectiveDate: row.effectiveDate ?? null,
     grade: row.reliability?.grade || "D",
     observedAt: row.observedAt,
@@ -134,10 +138,14 @@ function compareRow(published: RowFacts | null, fresh: RowFacts | null): Verdict
   return "matched";
 }
 
+function unitLabel(currency: string | null | undefined): string {
+  return (currency || "CNY") === "USD" ? "美元" : "元";
+}
+
 function amountText(facts: RowFacts | null): string {
   if (!facts) return "—";
   if (facts.limitAmount == null) return facts.status;
-  return `${facts.limitAmount} 元`;
+  return `${facts.limitAmount} ${unitLabel(facts.currency)}`;
 }
 
 function buildFindings(options: {
@@ -246,6 +254,7 @@ function buildFundVerdicts(published: Observation[], fresh: Observation[], verdi
         fundName: row.fundName,
         shareClass: row.shareClass,
         manager: row.manager,
+        currency: row.currency || "CNY",
         direct: "absent",
         agency: "absent",
         directAmount: null,
@@ -301,6 +310,7 @@ function pickSpotcheck(rows: Observation[], seed: string, limit: number): SpotCh
     channel: channelLabel(row),
     status: row.status,
     amount: row.limitAmount ?? null,
+    currency: row.currency || "CNY",
     effectiveDate: row.effectiveDate ?? null,
     grade: row.reliability?.grade || "D",
     sourceUrl: row.source!.url!,
@@ -437,7 +447,7 @@ function formatAuditMarkdown(report: AuditReport): string {
     lines.push("## 证据抽检（必须读原文核对，不能只看两次结果是否一致）");
     lines.push("");
     for (const item of report.spotcheck) {
-      lines.push(`- **${item.fundCode} ${item.shareClass} ${item.channel}**：标称 ${item.amount == null ? item.status : `${item.amount} 元`}，生效 ${item.effectiveDate || "—"}，证据 ${item.sourceUrl}`);
+      lines.push(`- **${item.fundCode} ${item.shareClass} ${item.channel}**：标称 ${item.amount == null ? item.status : `${item.amount} ${unitLabel(item.currency)}`}，生效 ${item.effectiveDate || "—"}，证据 ${item.sourceUrl}`);
       if (item.pageUrl) lines.push(`  公告页：${item.pageUrl}`);
     }
     lines.push("");
@@ -450,7 +460,7 @@ function formatAuditMarkdown(report: AuditReport): string {
   lines.push("| 代码 | 份额 | 直销 | 已发布直销额度 | 本次重抓 | 代销 |");
   lines.push("| --- | --- | --- | --- | --- | --- |");
   for (const fund of report.funds) {
-    lines.push(`| ${fund.fundCode} | ${fund.shareClass || "-"} | ${fund.direct} | ${fund.publishedDirectAmount == null ? "—" : `${fund.publishedDirectAmount} 元`} | ${fund.directAmount == null ? "—" : `${fund.directAmount} 元`} | ${fund.agency} |`);
+    lines.push(`| ${fund.fundCode} | ${fund.shareClass || "-"} | ${fund.direct} | ${fund.publishedDirectAmount == null ? "—" : `${fund.publishedDirectAmount} ${unitLabel(fund.currency)}`} | ${fund.directAmount == null ? "—" : `${fund.directAmount} ${unitLabel(fund.currency)}`} | ${fund.agency} |`);
   }
   lines.push("");
   if (report.changes.length) {

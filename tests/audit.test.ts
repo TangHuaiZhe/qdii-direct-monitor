@@ -47,6 +47,22 @@ test("audit reports no findings when the independent refetch matches the publish
   assert.equal(result.counts.unverified, 0);
 });
 
+test("audit renders USD limits in 美元 instead of 元", () => {
+  // 012751 的额度单位是美元；审计报告若统一写“元”会把 1 美元渲染成 1 元。
+  const usd = row({
+    key: "012751|USD|A|direct/all|single-fund-account-daily-cumulative",
+    fundCode: "012751", fundName: "建信纳斯达克100指数（QDII）A美元现汇", manager: "建信基金",
+    currency: "USD", shareClass: "A", limitAmount: 1, effectiveDate: "2026-08-20",
+    source: { url: "https://www.ccbfund.cn/resource/upload/notice/012751/notice.doc", kind: "notice", adapter: "ccb" }
+  });
+  const markdown = formatAuditMarkdown(report([usd], [usd]));
+  assert.match(markdown, /标称 1 美元/);
+  assert.doesNotMatch(markdown, /标称 1 元/);
+  assert.match(markdown, /\| 012751 \| A \| matched \| 1 美元 \| 1 美元 \| absent \|/);
+  const cny = formatAuditMarkdown(report([row()], [row()]));
+  assert.match(cny, /标称 5 元/);
+});
+
 test("audit flags an amount change as an official change to verify", () => {
   const result = report([row()], [row({ limitAmount: 10, effectiveDate: "2026-12-12" })]);
   assert.equal(result.findings.length, 1);
