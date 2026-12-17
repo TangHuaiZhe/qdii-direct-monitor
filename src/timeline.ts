@@ -16,7 +16,7 @@
 const MAX_DAYS = 30;
 const MAX_EVENTS = 12;
 const GRADE_RANK: Record<string, number> = { A: 4, B: 3, C: 2, D: 1 };
-const STATUS_RANK: Record<string, number> = { open: 5, limited: 4, suspended: 3, unavailable: 2, unknown: 1 };
+const STATUS_RANK: Record<string, number> = { open: 5, limited: 4, suspended: 3, "not-sold": 2, unavailable: 1, unknown: 0 };
 
 const beijingDate = new Intl.DateTimeFormat("en-CA", {
   timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit"

@@ -134,11 +134,12 @@ test("explains the dealer-channel caveat on USD share detail pages only", () => 
     { ...base, fundCode: "012751", fundName: "建信纳斯达克100指数（QDII）A美元现汇", currency: "USD", shareClass: "A",
       channel: { kind: "direct", access: "all" }, status: "limited", limitAmount: 1, effectiveDate: "2026-09-10" },
     { ...base, fundCode: "012751", fundName: "建信纳斯达克100指数（QDII）A美元现汇", currency: "USD", shareClass: "A",
-      channel: { kind: "agency", access: "eastmoney", name: "天天基金" }, status: "suspended", limitAmount: null }
+      channel: { kind: "agency", access: "eastmoney", name: "天天基金" }, status: "not-sold", limitAmount: null }
   ] });
   const usdHtml = renderFundHtml(usd, "012751");
   assert.match(usdHtml, /美元现汇份额通常只在本公司直销渠道销售/);
-  assert.match(usdHtml, /只约束该渠道/);
+  assert.match(usdHtml, /渠道不代售 \/ 暂不开放购买/);
+  assert.match(usdHtml, /不代表基金暂停申购/);
   assert.match(usdHtml, /1 美元/);
   assert.doesNotMatch(renderFundHtml(payload(), "040046"), /美元现汇份额通常只在本公司直销渠道销售/);
 });
@@ -731,4 +732,30 @@ test("socket-level failures count as network and named sources stay identifiable
   assert.match(html, /网络\/反爬 1/);
   assert.doesNotMatch(html, /其他 \d/);
   assert.match(html, /涉及 天弘标普500/);
+});
+
+test("platform not-sold is labelled apart from suspension and never outranks a real limit", () => {
+  const { statusLabel, aggregateStatus } = require("../src/report");
+  assert.equal(statusLabel("not-sold"), "渠道不代售");
+  assert.equal(aggregateStatus([
+    { status: "not-sold", reliability: { grade: "B" } },
+    { status: "limited", limitAmount: 200, reliability: { grade: "B" } }
+  ]), "limited");
+  assert.equal(aggregateStatus([{ status: "not-sold", reliability: { grade: "B" } }]), "not-sold");
+  const html = renderHtml(payload({ rows: [
+    { ...payload().rows[0], status: "limited", limitAmount: 200, reliability: { grade: "B", reason: "official notice/page explicitly" } },
+    { ...payload().rows[0], channel: { kind: "agency", access: "eastmoney", name: "天天基金" }, status: "not-sold", limitAmount: null,
+      reliability: { grade: "B", reason: "public sales page states the platform does not offer this share class; it is not evidence of a fund-level suspension" },
+      source: { url: "https://fund.eastmoney.com/040046.html", kind: "public-sales-page", adapter: "eastmoney" } }
+  ] }));
+  assert.match(html, /渠道不代售/);
+  assert.match(html, /status-not-sold/);
+  assert.match(html, /该平台不代售该份额，不代表基金暂停申购/);
+  const detail = renderFundHtml(payload({ rows: [
+    { ...payload().rows[0], status: "limited", limitAmount: 200, reliability: { grade: "B", reason: "official notice/page explicitly" } },
+    { ...payload().rows[0], channel: { kind: "agency", access: "eastmoney", name: "天天基金" }, status: "not-sold", limitAmount: null,
+      reliability: { grade: "B", reason: "public sales page states the platform does not offer this share class; it is not evidence of a fund-level suspension" },
+      source: { url: "https://fund.eastmoney.com/040046.html", kind: "public-sales-page", adapter: "eastmoney" } }
+  ] }), "040046");
+  assert.match(detail, /「渠道不代售」指该代销平台不销售该份额，不代表基金暂停申购/);
 });

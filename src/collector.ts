@@ -92,7 +92,10 @@ function auditStalePinnedNotices(funds: Fund[], rows: Observation[], observedAt:
     const ageDays = Math.floor((now - pinnedTime) / 86400000);
     if (ageDays < PINNED_NOTICE_CONFLICT_DAYS) continue;
     const agency = rows.find((item) => item.fundCode === row.fundCode && item.channel.kind === "agency");
-    const conflict = Boolean(agency) && (agency!.status !== row.status ||
+    // 「平台不代售」（not-sold）只说明代销入口没卖这只份额，不是基金层面的状态证据，
+    // 不能拿它和直销公告做冲突判定。
+    const comparable = Boolean(agency) && agency!.status !== "not-sold";
+    const conflict = comparable && (agency!.status !== row.status ||
       (agency!.status === "limited" && row.status === "limited" && Number(agency!.limitAmount) !== Number(row.limitAmount)));
     if (conflict) {
       warnings.push(`${row.fundCode} ${row.channel.kind}/${row.channel.access}: pinned official notice is ${ageDays} days old and conflicts with the current public agency observation; direct amount withheld until official re-verification`);

@@ -1,4 +1,4 @@
-export type FundStatus = "open" | "limited" | "suspended" | "unavailable" | "unknown";
+export type FundStatus = "open" | "limited" | "suspended" | "not-sold" | "unavailable" | "unknown";
 export type ReliabilityGrade = "A" | "B" | "C" | "D";
 export type FundStrategy = "active" | "passive" | "unknown";
 export type DirectAccess = "web" | "app" | "counter" | "all";

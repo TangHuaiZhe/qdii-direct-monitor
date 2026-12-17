@@ -2,7 +2,7 @@
 
 import type { Channel, FeeObservation, FundStatus, HoldingObservation, Observation, ObservationInput, QuoteObservation, RefNavKind, ReliabilityGrade, Snapshot, SnapshotChange } from "./types";
 
-const STATUS = new Set<FundStatus>(["open", "limited", "suspended", "unavailable", "unknown"]);
+const STATUS = new Set<FundStatus>(["open", "limited", "suspended", "not-sold", "unavailable", "unknown"]);
 const DIRECT_ACCESS = new Set(["web", "app", "counter", "all"]);
 const AGENCY_ACCESS = new Set(["eastmoney", "alipay", "bank", "broker", "all"]);
 const GRADES = new Set<ReliabilityGrade>(["A", "B", "C", "D"]);
