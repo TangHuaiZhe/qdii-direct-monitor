@@ -33,6 +33,8 @@ interface PremiumInput {
   navDate: string | null;
   volume: number | null;
   turnoverCny?: number | null;
+  /** 交易所官方快照确认「今日零成交」（停牌/未成交）。 */
+  noTrade?: boolean;
   closeByDate?: Record<string, Record<string, number>>;
   settings?: OnsiteSettings;
 }
@@ -102,6 +104,13 @@ function evaluatePremium(input: PremiumInput): PremiumResult {
     reliability: { grade: "D", reason: "premium unavailable" },
     notes
   };
+
+  // 今日零成交（停牌或开盘后仍未成交）是结论，不是抓取失败：不提供价格与实时溢价，
+  // 只保留这一天的事实。校准溢价仍按最近一个有成交的收盘价计算，与实时溢价分开。
+  if (input.noTrade === true) {
+    notes.push("今日在交易所没有任何成交（停牌或开盘后暂未成交），实时价格与实时溢价不更新；校准溢价按最近一个有成交的收盘价计算。");
+    return { ...empty, reliability: { grade: "D", reason: "no trading today (possible suspension); the live premium is withheld" } };
+  }
 
   const price = usable(input.price);
   if (price == null || !input.priceDate) {

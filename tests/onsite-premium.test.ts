@@ -253,3 +253,13 @@ test("summarizeQuotes excludes carried-forward quotes from stats but counts them
   assert.deepEqual(summary.highPremiumCodes, []);
   assert.deepEqual(summary.thresholds, { highPremiumPct: 5, p25: 1.75, p75: 3.25, p90: 3.7 });
 });
+
+test("no-trade quotes withhold the live premium instead of pricing the previous close", () => {
+  // 停牌期间官方快照只给得出「今日零成交」；任何用昨收算出来的溢价都是伪数，必须 withheld。
+  const result = evaluatePremium(input({ noTrade: true, price: null, volume: 0 }));
+  assert.equal(result.premiumLivePct, null);
+  assert.equal(result.premiumCalibratedPct, null);
+  assert.equal(result.reliability.grade, "D");
+  assert.match(result.reliability.reason, /no trading today/);
+  assert.ok(result.notes.some((note) => note.includes("今日在交易所没有任何成交")));
+});

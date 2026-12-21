@@ -127,6 +127,8 @@ function normalizeQuote(input: unknown): QuoteObservation {
     // once per scheduled run, inflating the published payload and the detail page.
     notes: Array.isArray(candidate.notes) ? [...new Set(candidate.notes.filter((note) => typeof note === "string" && note))] : [],
     carriedForward: candidate.carriedForward === true,
+    // 今日零成交是当日行情结论，必须随快照一起发布，否则页面又会退回「抓取失败」的读法。
+    ...(candidate.noTrade === true ? { noTrade: true } : {}),
     ...(Number(candidate.carriedRuns) > 0 ? { carriedRuns: Number(candidate.carriedRuns) } : {})
   };
 }

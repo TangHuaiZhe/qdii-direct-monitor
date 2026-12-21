@@ -108,8 +108,9 @@ function parseSseSnapshot(input: string, expectedCode: string): any | null {
     const snap = payload.snap;
     if (!Array.isArray(snap) || snap.length < SSE_SELECT_FIELDS.length) return null;
     const name = text(snap[0]) || null;
-    const last = optionalPositive(snap[1]);
-    if (!name || last == null) return null;
+    if (!name) return null;
+    const rawLast = optionalNumber(snap[1]);
+    const last = rawLast != null && rawLast > 0 ? rawLast : null;
     const preclose = optionalPositive(snap[2]);
     const iopv = optionalPositive(snap[3]);
     const open = optionalPositive(snap[4]);
@@ -120,6 +121,12 @@ function parseSseSnapshot(input: string, expectedCode: string): any | null {
     const priceDate = parseCompactDate(payload.date);
     const priceTime = parseCompactTime(payload.time);
     if (!priceDate || !priceTime) return null;
+    // 停牌（开市起停牌到 10:30 是跨境 ETF 高溢价时的常规处置）或开盘后仍未成交时，`snap`
+    // 会把 `last` 报成 0、`volume` 报成 0，而 `preclose` 与 `iopv` 正常。这是「今日无成交」
+    // 的事实，不是解析失败：只在成交量确实为 0 且昨收可用时才认账，其余 `last<=0` 仍然
+    // fail closed，绝不拿昨收冒充现价。
+    const noTrade = last == null && volume === 0 && preclose != null;
+    if (last == null && !noTrade) return null;
     const priceAt = beijingIso(priceDate, priceTime);
     return {
       source: "sse",
@@ -134,12 +141,13 @@ function parseSseSnapshot(input: string, expectedCode: string): any | null {
       low,
       volume,
       amount,
+      noTrade,
       date: String(payload.date),
       time: priceTime,
       priceDate,
       priceAt,
       // Canonical aliases consumed by the collector / premium evaluator.
-      price: last,
+      price: noTrade ? null : last,
       refNav: iopv,
       refNavKind: (iopv != null ? "iopv" : null) as RefNavKind | null
     };

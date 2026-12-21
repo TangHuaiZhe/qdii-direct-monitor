@@ -759,3 +759,31 @@ test("platform not-sold is labelled apart from suspension and never outranks a r
   ] }), "040046");
   assert.match(detail, /「渠道不代售」指该代销平台不销售该份额，不代表基金暂停申购/);
 });
+
+test("an onsite quote with no trade today states the conclusion instead of showing a stale price", () => {
+  const quote = onsiteQuote({
+    price: null, priceAt: "2026-10-30T10:05:00+08:00", priceDate: "2026-10-30",
+    premiumLivePct: null, premiumLiveBasis: null, premiumCalibratedPct: 2.14, calibratedForDate: "2026-10-29",
+    turnoverCny: null, noTrade: true, carriedForward: false,
+    reliability: { grade: "D", reason: "no trading today (possible suspension); the live premium is withheld" }
+  });
+  const healthy = onsiteQuote({ code: "513650", name: "标普500ETF南方", manager: "南方基金", index: "sp500" });
+  const source = payload({
+    quotes: [healthy, quote],
+    quotesByCode: { "513650": healthy, "513100": quote },
+    premiumSummary: {
+      asOf: "2026-10-30T10:05:00+08:00", calibratedForDate: "2026-10-29", count: 2, degraded: 1,
+      highPremiumCodes: [], thresholds: { highPremiumPct: 5, p25: null, p75: null, p90: null }
+    },
+    health: { status: "ok", exchange: { officialOk: 1, fallback: 0, failed: 0, noTrade: 1, degradedCodes: ["513100"] } }
+  });
+  const html = onsiteSectionHtml(source);
+  assert.match(html, /class="no-trade-badge"/);
+  assert.match(html, /今日无成交/);
+  assert.match(html, /今日无成交 1 只（513100）/);
+  // 表格里价格列不能出现任何数字价格，只能给结论。
+  assert.match(html, /<td data-label="收盘价">—<small class="onsite-date">今日无成交<\/small><\/td>/);
+  const detail = renderOnsiteFundHtml(source, "513100");
+  assert.match(detail, /class="no-trade-note"/);
+  assert.match(detail, /今日无成交：截至抓取时间/);
+});

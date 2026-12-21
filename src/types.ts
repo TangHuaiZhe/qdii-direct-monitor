@@ -305,6 +305,12 @@ export interface QuoteObservation {
   observedAt: string;
   notes: string[];
   carriedForward?: boolean;
+  /**
+   * 今日在该交易所没有任何成交（停牌、或开盘后到抓取时仍未成交）。
+   * 交易所官方快照会把 `last` 报成 0、`volume` 报成 0；这是「无成交」的事实本身，
+   * 不是抓取失败。此类行不提供价格与实时溢价，也不能用上一交易日的旧价格顶替。
+   */
+  noTrade?: boolean;
   /** How many trading-session runs have reused this quote instead of fetching a fresh one. */
   carriedRuns?: number;
 }
@@ -327,5 +333,7 @@ export interface ExchangeHealth {
   officialOk: number;
   fallback: number;
   failed: number;
+  /** 官方行情正常返回但今日零成交（停牌/未成交）的只数；不是抓取失败。 */
+  noTrade?: number;
   degradedCodes: string[];
 }

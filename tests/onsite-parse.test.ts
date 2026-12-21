@@ -126,3 +126,28 @@ test("beijingDateOf converts an ISO timestamp into the Beijing calendar date", (
   assert.equal(beijingDateOf("2026-10-29T17:00:00Z"), "2026-10-30");
   assert.equal(beijingDateOf("not-a-time"), null);
 });
+
+test("SSE zero-last zero-volume snapshot is a no-trade fact, not a parse failure", () => {
+  // 2026-12-21 早盘真实形状：跨境 ETF 因二级市场高溢价被申请开市停牌至 10:30，交易所把
+  // `last` 报成 0、`volume` 报成 0，而 `preclose` 与 `iopv` 正常（513100 昨收 2.145 / IOPV 1.8581）。
+  const payload = JSON.stringify({
+    code: "513100",
+    date: 20261221,
+    time: 102100,
+    snap: ["纳指ETF", 0.0, 2.145, 1.8581, 0.0, 0.0, 0.0, 0, 0]
+  });
+  const quote = parseSseSnapshot(payload, "513100");
+  assert.ok(quote);
+  assert.equal(quote.noTrade, true);
+  // 绝不拿昨收冒充现价：价格保持 null，由上层降级并给出「今日无成交」结论。
+  assert.equal(quote.price, null);
+  assert.equal(quote.last, null);
+  assert.equal(quote.preclose, 2.145);
+  assert.equal(quote.refNav, 1.8581);
+  assert.equal(quote.volume, 0);
+  assert.equal(quote.priceDate, "2026-12-21");
+  // last 为 0 却有成交量：数据自相矛盾，仍然 fail closed。
+  assert.equal(parseSseSnapshot(JSON.stringify({ code: "513100", date: 20261221, time: 102100, snap: ["纳指ETF", 0, 2.145, 1.8581, 0, 0, 0, 500000, 120000] }), "513100"), null);
+  // 昨收也缺失时无法确认「零成交」是停牌还是数据缺失，同样 fail closed。
+  assert.equal(parseSseSnapshot(JSON.stringify({ code: "513100", date: 20261221, time: 102100, snap: ["纳指ETF", 0, 0, 1.8581, 0, 0, 0, 0, 0] }), "513100"), null);
+});

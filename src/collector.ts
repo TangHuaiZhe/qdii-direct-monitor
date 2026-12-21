@@ -162,6 +162,9 @@ function stableSnapshot(
   // never passes an old number off as a current one.
   const onsiteSession = inOnsiteSession(observedAt);
   const stableQuotes = quotes.map((quote) => {
+    // 今日零成交是结论，不是抓取失败：一旦用上一交易日的旧价格把它顶掉，页面就会把
+    // 「停牌无成交」读成「本次抓取失败」。所以这类行原样保留，不参与沿用。
+    if (quote.noTrade === true) return quote;
     const prior = before.quotesByCode?.[quote.code];
     if (quote.reliability?.grade === "D" && prior && prior.reliability?.grade !== "D") {
       return {

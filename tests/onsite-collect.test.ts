@@ -5,6 +5,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const { collectOnsiteQuotes } = require("../src/onsite/collect");
+const { stableSnapshot } = require("../src/collector");
 const config = require("../config/funds.example.json");
 
 const OBSERVED_AT = "2026-10-30T15:05:00+08:00";
@@ -311,4 +312,86 @@ test("skips funds disabled in the onsite configuration", async () => {
   assert.deepEqual(result.quotes, []);
   assert.deepEqual(result.health, { officialOk: 0, fallback: 0, failed: 0, degradedCodes: [] });
   assert.deepEqual(result.closeByDate, {});
+});
+
+test("official zero-volume snapshot becomes a no-trade conclusion, not a fetch failure", async () => {
+  const warnings = [];
+  const calls = [];
+  const fetchResource = successFetch({
+    handler: (url) => {
+      calls.push(String(url));
+      if (String(url).includes("/snap/513100")) {
+        // 与 SSE 真实形状一致：停牌期间 last=0、volume=0，昨收与 IOPV 正常。
+        return resource(JSON.stringify({
+          code: "513100", date: 20261030, time: 100500,
+          snap: ["纳指ETF", 0, 2.1, 1.9, 0, 0, 0, 0, 0]
+        }), url);
+      }
+      return null;
+    }
+  });
+  const result = await collectOnsiteQuotes(config.onsiteFunds, config.onsite, context(fetchResource, warnings), {});
+  const quote = result.quotes.find((item) => item.code === "513100");
+  assert.equal(quote.noTrade, true);
+  assert.equal(quote.price, null);
+  assert.equal(quote.priceDate, OBSERVED_AT.slice(0, 10));
+  assert.equal(quote.premiumLivePct, null);
+  assert.equal(quote.premiumCalibratedPct, null);
+  assert.equal(quote.reliability.grade, "D");
+  assert.match(quote.reliability.reason, /no trading today/);
+  // 交易所已明确回答「今日无成交」时不能再去拿第三方的停牌前旧价格。
+  assert.equal(calls.some((url) => url.includes("push2") && url.includes("513100")), false);
+  assert.equal(result.health.noTrade, 1);
+  assert.equal(result.health.officialOk, 17);
+  assert.equal(result.health.failed, 0);
+  assert.deepEqual(result.health.degradedCodes, ["513100"]);
+  // 零成交当天没有可用的收盘价，不得写进收盘历史给校准溢价用。
+  assert.equal(result.closeByDate["2026-10-30"]["513100"], undefined);
+});
+
+test("a no-trade quote is never replaced by the previous session's carried price", () => {
+  const priorPrice = {
+    code: "513100", name: "纳指ETF", manager: "国泰基金", index: "nasdaq100", exchange: "SSE", vehicle: "ETF",
+    currency: "CNY", price: 2.239, priceAt: "2026-10-29T15:00:00+08:00", priceDate: "2026-10-29",
+    priceSource: "official", refNav: 1.966, refNavKind: "iopv", refNavDate: "2026-10-29", nav: 1.9663,
+    navDate: "2026-10-29", premiumLivePct: 13.89, premiumLiveBasis: "iopv", premiumCalibratedPct: 13.89,
+    calibratedForDate: "2026-10-29", turnoverCny: 456043207, applyStatus: "暂停申购", linksOtcCode: null,
+    reliability: { grade: "A", reason: "current exchange quote matched" }, sources: [],
+    observedAt: "2026-10-29T15:05:00+08:00", notes: [], carriedForward: false
+  };
+  const before = { observedAt: priorPrice.observedAt, rows: [], byKey: {}, fees: [], holdings: [], quotes: [priorPrice], quotesByCode: { "513100": priorPrice }, closeByDate: {} };
+  const noTradeQuote = {
+    ...priorPrice, price: null, priceDate: "2026-10-30", priceAt: "2026-10-30T10:05:00+08:00",
+    premiumLivePct: null, premiumLiveBasis: null, premiumCalibratedPct: null, calibratedForDate: null,
+    turnoverCny: null, observedAt: "2026-10-30T10:05:00+08:00", noTrade: true, carriedForward: false,
+    reliability: { grade: "D", reason: "no trading today (possible suspension); the live premium is withheld" },
+    notes: ["今日在交易所没有任何成交"]
+  };
+  const snapshot = stableSnapshot("2026-10-30T10:05:00+08:00", [], before, [], [], [noTradeQuote], {});
+  const kept = snapshot.quotesByCode["513100"];
+  assert.equal(kept.noTrade, true);
+  assert.equal(kept.price, null);
+  assert.equal(kept.carriedForward, false);
+  assert.equal(kept.reliability.grade, "D");
+});
+
+test("a pre-open zero-volume snapshot is not reported as a no-trade conclusion", async () => {
+  const warnings = [];
+  const fetchResource = successFetch({
+    handler: (url) => {
+      if (String(url).includes("/snap/513100")) {
+        return resource(JSON.stringify({ code: "513100", date: 20261030, time: 90500, snap: ["纳指ETF", 0, 2.1, 1.9, 0, 0, 0, 0, 0] }), url);
+      }
+      return null;
+    }
+  });
+  // 09:05 还没开盘，零成交是常态：必须走原来的失败路径，而不是给「今日无成交」标签。
+  const result = await collectOnsiteQuotes(config.onsiteFunds, config.onsite, {
+    observedAt: "2026-10-30T09:05:00+08:00", warnings, timeoutMs: 1000, fetchResource
+  }, {});
+  const quote = result.quotes.find((item) => item.code === "513100");
+  assert.equal(quote.noTrade, undefined);
+  assert.equal(quote.price, null);
+  assert.equal(result.health.noTrade, undefined);
+  assert.ok(warnings.some((warning) => warning.includes("not a today no-trade conclusion")));
 });

@@ -27,13 +27,15 @@ const { beijingDateOf, parseEastmoneyNav, parseEastmoneyQuote, parseSseSnapshot,
 
 interface ParsedQuote {
   name: string | null;
-  price: number;
+  price: number | null;
   priceDate: string;
   priceAt: string | null;
   refNav: number | null;
   refNavKind: RefNavKind | null;
   volume: number | null;
   amount: number | null;
+  /** 官方快照明确表示今日零成交（`last`=0 且 `volume`=0，昨收可用）。 */
+  noTrade?: boolean;
 }
 
 interface OnsiteCollection {
@@ -45,6 +47,14 @@ interface OnsiteCollection {
 
 function decodeText(resource: { bytes: Buffer | Uint8Array }): string {
   return new TextDecoder("utf-8").decode(resource.bytes);
+}
+
+/** 北京时间 `HH:MM`，用于判断 A 股是否已经开盘。 */
+function beijingClock(iso: string): string | null {
+  const timestamp = Date.parse(String(iso || ""));
+  if (!Number.isFinite(timestamp)) return null;
+  const shifted = new Date(timestamp + 8 * 60 * 60 * 1000);
+  return `${String(shifted.getUTCHours()).padStart(2, "0")}:${String(shifted.getUTCMinutes()).padStart(2, "0")}`;
 }
 
 function emptyHealth(): ExchangeHealth {
@@ -154,6 +164,10 @@ async function collectOne(fund: OnsiteFund, settings: OnsiteSettings, context: C
   let turnoverCny: number | null = null;
   let officialRefNav: number | null = null;
   let officialRefNavKind: RefNavKind | null = null;
+  let noTrade = false;
+  const today = beijingDateOf(context.observedAt);
+  // 开盘前（09:07 / 09:30 前）所有标的本来就零成交，那是「还没开盘」，不是当天的行情结论。
+  const sessionStarted = (beijingClock(context.observedAt) ?? "") >= "09:30";
 
   // 1. Official exchange quote (A-grade price).
   if (settings.sources?.exchangeOfficial !== false) {
@@ -167,12 +181,19 @@ async function collectOne(fund: OnsiteFund, settings: OnsiteSettings, context: C
         ? parseSseSnapshot(decodeText(resource), fund.code)
         : parseSzseQuote(decodeText(resource), fund.code, fund.vehicle);
       if (!parsed) throw new Error("response was not safely parsed");
+      // 开盘前的零成交快照只是「还没开盘」，非交易日的零成交快照（`date` 是上一交易日）
+      // 也没有当天含义：都仍按原来的失败路径降级，不得记成「今天无成交」。
+      if (parsed.noTrade === true && (parsed.priceDate !== today || !sessionStarted)) {
+        throw new Error(`zero-volume snapshot dated ${parsed.priceDate} is not a today no-trade conclusion`);
+      }
+      // 「今日无成交」只在快照日期就是今天时成立。
+      noTrade = parsed.noTrade === true;
       priceSource = "official";
-      price = parsed.price;
+      price = noTrade ? null : parsed.price;
       priceAt = parsed.priceAt ?? null;
       priceDate = parsed.priceDate;
       volume = parsed.volume ?? null;
-      turnoverCny = parsed.amount ?? null;
+      turnoverCny = noTrade ? null : parsed.amount ?? null;
       officialRefNav = parsed.refNav ?? null;
       officialRefNavKind = parsed.refNavKind ?? null;
       sources.push({ url: resource.finalUrl || url, kind: "exchange-quote", adapter: fund.exchange === "SSE" ? "sse" : "szse" });
@@ -182,7 +203,9 @@ async function collectOne(fund: OnsiteFund, settings: OnsiteSettings, context: C
   }
 
   // 2. Eastmoney public quote fallback (B-grade price; no reference NAV available).
-  if (price == null && settings.sources?.eastmoney !== false) {
+  // 交易所自己已明确回答「今日无成交」时不再回退：第三方只会给一个停牌前的旧价格，
+  // 用它算出来的实时溢价没有意义，还会把结论从「无成交」改写成「有价格」。
+  if (price == null && !noTrade && settings.sources?.eastmoney !== false) {
     try {
       const url = eastmoneyQuoteUrl(fund, fund.code);
       const resource = await fetchQuoteWithOneRetry(context, url, { allowedHosts: EASTMONEY_HOSTS, timeoutMs: context.timeoutMs });
@@ -234,6 +257,7 @@ async function collectOne(fund: OnsiteFund, settings: OnsiteSettings, context: C
     navDate,
     volume,
     turnoverCny,
+    noTrade,
     closeByDate,
     settings
   });
@@ -268,7 +292,8 @@ async function collectOne(fund: OnsiteFund, settings: OnsiteSettings, context: C
     sources,
     observedAt: context.observedAt,
     notes,
-    carriedForward: false
+    carriedForward: false,
+    ...(noTrade ? { noTrade: true } : {})
   };
   return { quote, priceSource };
 }
@@ -321,12 +346,15 @@ async function collectOnsiteQuotes(
     }
   });
   const quotes = results.map((result) => result.quote);
+  const noTrade = quotes.filter((quote) => quote.noTrade === true).length;
   const health: ExchangeHealth = {
-    officialOk: results.filter((result) => result.priceSource === "official").length,
+    officialOk: results.filter((result) => result.priceSource === "official" && result.quote.noTrade !== true).length,
     fallback: results.filter((result) => result.priceSource === "eastmoney").length,
     failed: results.filter((result) => result.priceSource === null).length,
     degradedCodes: quotes.filter((quote) => quote.reliability.grade === "D").map((quote) => quote.code).sort()
   };
+  // 零成交是「结论」而不是「失败」：单独计数，页面上才能把停牌和抓取失败分开说。
+  if (noTrade) health.noTrade = noTrade;
   return {
     quotes,
     closeByDate: mergeCloseByDate(closeByDate, quotes),
