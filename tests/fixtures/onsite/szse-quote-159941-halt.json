@@ -1,0 +1,26 @@
+{
+  "datetime": "2026-12-22 10:24",
+  "code": "0",
+  "message": "成功",
+  "data": {
+    "code": "159941",
+    "name": "纳指ETF广发",
+    "close": "1.635",
+    "open": null,
+    "now": null,
+    "high": null,
+    "low": null,
+    "volume": null,
+    "amount": 0.0,
+    "delta": "0.000",
+    "deltaPercent": "0.00",
+    "lastVolume": null,
+    "marketTime": "2026-12-22 10:24:50",
+    "netValue": "1.392",
+    "groupId": 8,
+    "volumeAhT": 0,
+    "amountAhT": 0.0,
+    "tradingPhaseCode1": "06",
+    "tradingPhaseCode2": "08"
+  }
+}

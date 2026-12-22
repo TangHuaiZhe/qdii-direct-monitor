@@ -146,7 +146,9 @@ test("official quote requests use canonical SSE select and NAV requests send Ref
   });
   await collectOnsiteQuotes(config.onsiteFunds, config.onsite, context(fetchResource), {});
   const sseRequest = seen.find((entry) => entry.url.includes("yunhq.sse.com.cn"));
-  assert.match(sseRequest.url, /select=name,last,preclose,iopv,open,high,low,volume,amount/);
+  assert.match(sseRequest.url, /select=name,last,prev_close,iopv,open,high,low,volume,amount/);
+  // `preclose` 不是上交所的字段名：写错会静默返回 null，昨收永远拿不到（2026-12-22 定位）。
+  assert.equal(sseRequest.url.includes("preclose"), false);
   assert.deepEqual(sseRequest.options.allowedHosts, ["sse.com.cn"]);
   const navRequests = seen.filter((entry) => entry.url.includes("f10/lsjz"));
   assert.equal(navRequests.length, 18);
@@ -394,4 +396,63 @@ test("a pre-open zero-volume snapshot is not reported as a no-trade conclusion",
   assert.equal(quote.price, null);
   assert.equal(result.health.noTrade, undefined);
   assert.ok(warnings.some((warning) => warning.includes("not a today no-trade conclusion")));
+});
+
+test("a Shenzhen zero-turnover snapshot becomes the same no-trade conclusion", async () => {
+  const fund = fundsByCode().get("159941");
+  const warnings = [];
+  const calls = [];
+  const fetchResource = successFetch({
+    handler: (url) => {
+      calls.push(String(url));
+      if (String(url).includes("szse.cn/api/market")) {
+        return resource(fs.readFileSync(path.join(__dirname, "fixtures", "onsite", "szse-quote-159941-halt.json"), "utf8"), url);
+      }
+      if (String(url).includes("f10/lsjz")) return resource(navBody("159941"), url);
+      return null;
+    }
+  });
+  // 深市停牌在 10:24 仍在持续：now=null / volume=null / amount=0，close 与 netValue 正常。
+  const result = await collectOnsiteQuotes([fund], config.onsite, {
+    observedAt: "2026-12-22T10:25:00+08:00", warnings, timeoutMs: 1000, fetchResource
+  }, {});
+  const quote = result.quotes[0];
+  assert.equal(quote.noTrade, true);
+  assert.equal(quote.price, null);
+  assert.equal(quote.priceDate, "2026-12-22");
+  assert.equal(quote.premiumLivePct, null);
+  assert.equal(quote.reliability.grade, "D");
+  assert.match(quote.reliability.reason, /no trading today/);
+  // 交易所已明确回答「今日无成交」时不能再去拿第三方的停牌前旧价格。
+  assert.equal(calls.some((url) => url.includes("push2")), false);
+  assert.equal(result.health.noTrade, 1);
+  assert.equal(result.health.failed, 0);
+  assert.deepEqual(result.health.degradedCodes, ["159941"]);
+  assert.equal(result.closeByDate["2026-12-22"], undefined);
+});
+
+test("a zero-volume Eastmoney fallback is refused instead of faking a live premium", async () => {
+  const fund = fundsByCode().get("159941");
+  const warnings = [];
+  const fetchResource = successFetch({
+    handler: (url) => {
+      if (String(url).includes("szse.cn/api/market")) throw new Error("HTTP 502");
+      if (String(url).includes("push2.eastmoney.com")) {
+        return resource(fs.readFileSync(path.join(__dirname, "fixtures", "onsite", "eastmoney-push2-159941-zero-volume.json"), "utf8"), url);
+      }
+      if (String(url).includes("f10/lsjz")) return resource(navBody("159941"), url);
+      return null;
+    }
+  });
+  const result = await collectOnsiteQuotes([fund], config.onsite, {
+    observedAt: "2026-12-22T10:25:00+08:00", warnings, timeoutMs: 1000, fetchResource
+  }, {});
+  const quote = result.quotes[0];
+  // 官方失败 + 第三方零成交 = 没有实时价：保持失败关闭，不打「有价格」的实时溢价。
+  assert.equal(quote.price, null);
+  assert.equal(quote.priceSource, null);
+  assert.equal(quote.premiumLivePct, null);
+  assert.equal(quote.reliability.grade, "D");
+  assert.equal(result.health.failed, 1);
+  assert.ok(warnings.some((warning) => warning.includes("zero volume today")));
 });

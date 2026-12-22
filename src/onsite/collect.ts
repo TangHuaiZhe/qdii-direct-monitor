@@ -15,7 +15,7 @@ import type { CollectorContext, ExchangeHealth, OnsiteFund, OnsiteSettings, Prem
 const parse = require("./parse");
 const { evaluatePremium, summarizeQuotes } = require("./premium");
 
-const SSE_SELECT = "name,last,preclose,iopv,open,high,low,volume,amount";
+const SSE_SELECT = "name,last,prev_close,iopv,open,high,low,volume,amount";
 const CLOSE_HISTORY_DAYS = 5;
 const SSE_HOSTS = ["sse.com.cn"];
 const SZSE_HOSTS = ["szse.cn"];
@@ -76,7 +76,7 @@ function officialQuoteUrl(fund: OnsiteFund): string {
 
 function eastmoneyQuoteUrl(fund: OnsiteFund, code: string): string {
   const market = fund.exchange === "SSE" ? "1" : "0";
-  return `https://push2.eastmoney.com/api/qt/stock/get?secid=${market}.${code}&fields=f43,f57,f58,f59,f60,f86`;
+  return `https://push2.eastmoney.com/api/qt/stock/get?secid=${market}.${code}&fields=f43,f47,f57,f58,f59,f60,f86`;
 }
 
 function eastmoneyNavUrl(code: string): string {
@@ -211,6 +211,9 @@ async function collectOne(fund: OnsiteFund, settings: OnsiteSettings, context: C
       const resource = await fetchQuoteWithOneRetry(context, url, { allowedHosts: EASTMONEY_HOSTS, timeoutMs: context.timeoutMs });
       const parsed = parseEastmoneyQuote(decodeText(resource), fund.code);
       if (!parsed) throw new Error("response was not safely parsed");
+      // `f47`=0 说明今天还没有一笔成交，`f43` 还是昨收：把它当实时价会算出一个并不存在的
+      // 「实时溢价」（2026-12-22 早盘 513100/159941 等跨境 ETF 开市停牌时就是这样）。
+      if (parsed.volume === 0) throw new Error("third-party quote reports zero volume today; its price is the previous close, not a live price");
       priceSource = "eastmoney";
       price = parsed.price;
       priceDate = parsed.priceDate || beijingDateOf(context.observedAt);

@@ -11,7 +11,13 @@
 
 import type { RefNavKind } from "../types";
 
-const SSE_SELECT_FIELDS = ["name", "last", "preclose", "iopv", "open", "high", "low", "volume", "amount"] as const;
+/**
+ * `select` members, in the exact order the response `snap` array follows. The previous
+ * close field is `prev_close`: asking for `preclose` is silently accepted but every
+ * position comes back `null` (verified 2026-12-22), which made the zero-volume
+ * ("no trading today") branch unreachable and forced every halted SSE code to fall back.
+ */
+const SSE_SELECT_FIELDS = ["name", "last", "prev_close", "iopv", "open", "high", "low", "volume", "amount"] as const;
 const FUND_CODE = /^\d{6}$/;
 
 function isFundCode(value: unknown): boolean {
@@ -96,8 +102,8 @@ function beijingIso(date: string, time: string | null): string | null {
 /**
  * Shanghai Stock Exchange snapshot:
  *   {"code":"513100","date":20261030,"time":162902,
- *    "snap":["纳指ETF",2.2390,null,1.9660,2.2410,2.2580,2.2340,202945148,456043207]}
- * `snap` order is fixed by the `select` query: name,last,preclose,iopv,open,high,low,volume,amount.
+ *    "snap":["纳指ETF",2.2390,2.289,1.9660,2.2410,2.2580,2.2340,202945148,456043207]}
+ * `snap` order is fixed by the `select` query: name,last,prev_close,iopv,open,high,low,volume,amount.
  */
 function parseSseSnapshot(input: string, expectedCode: string): any | null {
   try {
@@ -173,13 +179,19 @@ function parseSzseQuote(input: string, expectedCode: string, vehicle: "ETF" | "L
     if (!data || typeof data !== "object" || Array.isArray(data)) return null;
     if (String(data.code ?? "") !== String(expectedCode)) return null;
     const name = text(data.name) || null;
+    if (!name) return null;
     const now = optionalPositive(data.now);
-    if (!name || now == null) return null;
     const close = optionalPositive(data.close);
     const netValue = optionalPositive(data.netValue);
     const prevNetValue = optionalPositive(data.prevNetValue);
     const volume = optionalNonNegative(data.volume);
     const amount = optionalNonNegative(data.amount);
+    // 深市停牌 / 开市起停牌（跨境 ETF 高溢价时的常规处置）期间，深交所把 `now` 报成 null、
+    // `volume` 报成 null、`amount` 报成 0，而 `close`（昨收）与 `netValue`（参考净值）照常给。
+    // 这是「今日无成交」的事实，不是解析失败；只在三个条件同时成立时才认账，其余 `now`
+    // 缺失仍然 fail closed，绝不拿 `close` 冒充现价。
+    const noTrade = now == null && close != null && amount === 0 && (volume == null || volume === 0);
+    if (now == null && !noTrade) return null;
     const isLof = vehicle === "LOF";
     const refNav = isLof ? prevNetValue : netValue;
     const refNavKind = refNav != null ? (isLof ? "previous-nav" : "reference-nav") : null;
@@ -200,8 +212,9 @@ function parseSzseQuote(input: string, expectedCode: string, vehicle: "ETF" | "L
       amount,
       priceDate: marketStamp.date,
       priceAt,
+      noTrade,
       // Canonical aliases consumed by the collector / premium evaluator.
-      price: now,
+      price: noTrade ? null : now,
       refNav,
       refNavKind: refNavKind as RefNavKind | null
     };
@@ -252,8 +265,10 @@ function parseEastmoneyNav(input: string, expectedCode: string): any | null {
 
 /**
  * Eastmoney push2 fallback quote:
- *   {"data":{"f43":2239,"f57":"513100","f58":"纳指ETF","f59":3,"f60":2289}}
+ *   {"data":{"f43":2239,"f57":"513100","f58":"纳指ETF","f59":3,"f60":2289,"f47":0}}
  * `f43` is the latest price scaled by `10^f59` (f59=3 → /1000). `f57` must match the code.
+ * `f47` is the traded volume of the day: `0` means the code has not traded yet, so `f43`
+ * is still the previous close and must not be presented as a live price.
  */
 function parseEastmoneyQuote(input: string, expectedCode: string): any | null {
   try {
@@ -278,7 +293,8 @@ function parseEastmoneyQuote(input: string, expectedCode: string): any | null {
     const rawTimestamp = optionalNumber(data.f86);
     const priceAt = rawTimestamp != null && rawTimestamp > 0 ? new Date(rawTimestamp * 1000).toISOString() : null;
     const priceDate = priceAt ? beijingDateOf(priceAt) : null;
-    return { code: String(data.f57), name: text(data.f58) || null, price, preclose, priceAt, priceDate };
+    const volume = optionalNonNegative(data.f47);
+    return { code: String(data.f57), name: text(data.f58) || null, price, preclose, priceAt, priceDate, volume };
   } catch {
     return null;
   }
