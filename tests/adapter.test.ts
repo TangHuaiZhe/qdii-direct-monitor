@@ -122,6 +122,58 @@ test("Huitianfu discovers 001668 global mobile internet purchase notices", () =>
   assert.equal(candidates[0].eventHint, "suspend-all");
 });
 
+test("Huitianfu parses the 2026-12-22 001668 resumption notice against the per-share-class table", async () => {
+  // Real notice PDF: "恢复申购、定期定额投资业务的公告". The per-class table is split by PDF row extraction
+  // ("下属基金份 额的交易代 001668 … / 该基金份额 是否恢复上 是 是 是 - 是 述业务").
+  const bytes = require("node:fs").readFileSync(require("node:path").join(__dirname, "fixtures/huitianfu-20261222-resume-001668.pdf"));
+  const rows = await huitianfu.parseResource({ bytes, contentType: "application/pdf", finalUrl: "https://www.99fund.com/announcement/zx/upload/2026/20261222/9e9dfbcfb7094178b317b0ab550b9d3d.pdf" },
+    { code: "001668", name: "汇添富全球移动互联混合（QDII）人民币A", manager: "汇添富基金", index: "globalMobileInternet", currency: "CNY", shareClass: "A" },
+    { kind: "notice", channel: { kind: "direct", access: "all" } }, "2026-12-23T02:21:25.349Z");
+  assert.equal(rows[0].status, "open");
+  assert.equal(rows[0].limitAmount, null);
+  assert.equal(rows[0].effectiveDate, "2026-12-23");
+  assert.deepEqual(rows[0].channel, { kind: "direct", access: "all" });
+  assert.equal(rows[0].reliability.grade, "B");
+});
+
+test("Huitianfu keeps the USD share class unknown when the resumption table marks it '-'", async () => {
+  const bytes = require("node:fs").readFileSync(require("node:path").join(__dirname, "fixtures/huitianfu-20261222-resume-001668.pdf"));
+  const rows = await huitianfu.parseResource({ bytes, contentType: "application/pdf", finalUrl: "https://www.99fund.com/announcement/zx/upload/2026/20261222/9e9dfbcfb7094178b317b0ab550b9d3d.pdf" },
+    { code: "006426", name: "汇添富全球移动互联混合（QDII）美元现汇", manager: "汇添富基金", index: "globalMobileInternet", currency: "USD", shareClass: "A" },
+    { kind: "notice", channel: { kind: "direct", access: "all" } }, "2026-12-23T02:21:25.349Z");
+  assert.equal(rows[0].status, "unknown");
+  assert.equal(rows[0].reliability.grade, "D");
+});
+
+test("Huitianfu keeps the same-day 暂停大额申购 notice limited instead of open", async () => {
+  // Same 2026-12-22 batch: 恢复申购 + 暂停大额申购(30 元/30 美元). The notice also says
+  // "恢复大额申购…的具体时间将另行公告", so a naive 恢复 match would wrongly reopen the class.
+  const bytes = require("node:fs").readFileSync(require("node:path").join(__dirname, "fixtures/huitianfu-20261222-limit-001668.pdf"));
+  const rows = await huitianfu.parseResource({ bytes, contentType: "application/pdf", finalUrl: "https://www.99fund.com/announcement/zx/upload/2026/20261222/b1d45c130fc340e39738ae0b9258feba.pdf" },
+    { code: "001668", name: "汇添富全球移动互联混合（QDII）人民币A", manager: "汇添富基金", index: "globalMobileInternet", currency: "CNY", shareClass: "A" },
+    { kind: "notice", channel: { kind: "direct", access: "all" } }, "2026-12-23T02:26:25.989Z");
+  assert.equal(rows[0].status, "limited");
+  assert.equal(rows[0].limitAmount, 30);
+  assert.equal(rows[0].effectiveDate, "2026-12-23");
+});
+
+test("Huitianfu does not infer a resumption without a per-share-class table", async () => {
+  const text = "关于汇添富全球移动互联灵活配置混合型证券投资基金恢复申购业务的公告 恢复申购日 2026年12月23日 特此公告";
+  const rows = await huitianfu.parseResource({ bytes: Buffer.from(text), contentType: "text/html", finalUrl: "https://www.99fund.com/notice.html" },
+    { code: "001668", name: "汇添富全球移动互联混合（QDII）人民币A", manager: "汇添富基金", index: "globalMobileInternet", currency: "CNY", shareClass: "A" },
+    { kind: "notice", channel: { kind: "direct", access: "all" } }, "2026-12-23T00:00:00Z");
+  assert.equal(rows[0].status, "unknown");
+  assert.equal(rows[0].reliability.grade, "D");
+});
+
+test("Huitianfu never turns a suspension notice into open just because it mentions 恢复", async () => {
+  const text = "关于汇添富全球移动互联灵活配置混合型证券投资基金暂停申购、定期定额投资业务的公告 下属基金份额的交易代码 001668 015202 该基金份额是否暂停上述业务 是 是 暂停申购起始日 2026年10月23日 原恢复申购日作废";
+  const rows = await huitianfu.parseResource({ bytes: Buffer.from(text), contentType: "text/html", finalUrl: "https://www.99fund.com/notice.html" },
+    { code: "001668", name: "汇添富全球移动互联混合（QDII）人民币A", manager: "汇添富基金", index: "globalMobileInternet", currency: "CNY", shareClass: "A" },
+    { kind: "notice", channel: { kind: "direct", access: "all" } }, "2026-10-31T00:00:00Z");
+  assert.equal(rows[0].status, "suspended");
+});
+
 test("Southern reads the current official status API instead of a pinned notice", async () => {
   const payload = { code: "ETS-5BP00000", data: { fundlist: [
     { fundCode: "016452", fundName: "南方纳斯达克100指数发起（QDII）A", sgStatus: "1", remark: "自2026年7月9日起，本基金A类份额的大额申购（含定投和转换转入）限额调整为10元。" },

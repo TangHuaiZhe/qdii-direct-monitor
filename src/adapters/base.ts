@@ -3,7 +3,7 @@
 import type { CollectorContext, DirectChannel, Fund, FundStatus, ObservationInput, OfficialSource, Resource } from "../types";
 
 const { fetchResource } = require("../http");
-const { explicitlyUnlimited, extractMentionedCodes, extractPdfLinks, extractRelevantLinks, focusText, inferChannels, parseEffectiveDate, parseLimitEvent, parseScopedNoticeLimit, parseStatus, resourceToHtml, resourceToText } = require("../parser");
+const { explicitlyUnlimited, extractMentionedCodes, extractPdfLinks, extractRelevantLinks, focusText, inferChannels, parseEffectiveDate, parseLimitEvent, parseResumeNotice, parseScopedNoticeLimit, parseStatus, resourceToHtml, resourceToText } = require("../parser");
 
 class OfficialDirectAdapter {
   id: string;
@@ -41,11 +41,14 @@ class OfficialDirectAdapter {
       /代销渠道|代销机构|非直销|其他销售渠道/.test(fullText.replace(/\s+/g, ""));
     const validAmount = amount?.currency === (fund.currency || "CNY") && Number.isFinite(amount.amount) && amount.amount > 0;
     const noLimit = scoped === undefined && !amount && explicitlyUnlimited(text);
+    // Resumption notices ("恢复申购…") are scoped by the per-share-class table, so they are read off fullText.
+    const resumed = appliesToFund && source.kind === "notice" ? parseResumeNotice(fullText, fund) : null;
     let status: FundStatus = "unknown";
     if (appliesToFund && !unboundAgencyScope) {
       if (statusOnPage === "suspended" || statusOnPage === "unavailable") status = statusOnPage;
       else if (validAmount) status = "limited";
       else if (statusOnPage !== "limited" && noLimit) status = "open";
+      else if (resumed) status = "open";
       else if (statusOnPage === "open" && this.parseStatus && source.kind !== "notice" && !amount) status = "open";
     }
     const explicitChannel = Boolean(source.channels || source.channel || inferredChannels.some((channel) => channel.kind === "direct"));
@@ -53,7 +56,7 @@ class OfficialDirectAdapter {
     return channels.map((channel): ObservationInput => ({
       fundCode: fund.code, fundName: fund.name, manager: fund.manager, index: fund.index || "nasdaq100", strategy: fund.strategy || "unknown", currency: fund.currency || "CNY",
       shareClass: fund.shareClass || "", channel, status, limitAmount: status === "limited" ? amount.amount : null,
-      accountBasis: "single-fund-account-daily-cumulative", observedAt, effectiveDate: source.effectiveDate || event?.effectiveDate || parseEffectiveDate(fullText),
+      accountBasis: "single-fund-account-daily-cumulative", observedAt, effectiveDate: source.effectiveDate || event?.effectiveDate || resumed?.effectiveDate || parseEffectiveDate(fullText),
       salesUrl: this.salesUrl(fund),
       source: { url: resource.finalUrl, kind: source.kind || "notice", adapter: this.id },
       reliability: { grade: status === "unknown" ? "D" : grade, reason: status === "unknown" ? "page fetched but current channel limit was not safely parsed" : this.reliabilityReason(source, explicitChannel) },

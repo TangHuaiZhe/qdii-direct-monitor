@@ -109,6 +109,42 @@ function explicitlyUnlimited(text) {
   return /申购(?:金额)?(?:不设上限|不设限额|无上限|不限额)|(?<!不|未|拟|暂不|尚未)(?:取消|解除)(?:本基金)?(?:大额)?申购(?:业务)?(?:的)?(?:金额限制|限额|限制)/.test(normalizeExtractedText(text));
 }
 
+// A resumption notice ("恢复申购、定期定额投资业务的公告") reverses an earlier suspension and must not be
+// read off the fund-focused window: the per-share-class "是否恢复上述业务" table sits far from the code.
+// Fail closed: require the notice to list this fund code in that table and flag it 是, and require an explicit
+// 恢复申购 date. A "-" (not applicable, e.g. the USD class) or 否 means this share class is not restored.
+function parseResumeNotice(text, fund) {
+  if (!fund?.code) return null;
+  const spaced = clean(text).replace(/\s*([（）：])\s*/g, "$1");
+  const value = spaced.replace(/\s+/g, "");
+  if (!/(?:恢复(?:大额)?申购|恢复定期定额投资)/.test(value)) return null;
+  // Same-day notices can pair a resumption with a fresh "暂停大额申购"; the suspension clause wins.
+  if (/(?:暂停(?:大额)?申购|停止申购|暂不开放购买|不可购买)/.test(value)) return null;
+  // PDF row extraction splits table labels with spaces ("下属基金份 额的交易代"), so the label is matched
+  // with optional whitespace between characters.
+  const spacedLabel = (label: string): string => Array.from(label).map((char: string) => char.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("\\s*");
+  const codeRow = spaced.match(new RegExp(`(?:${spacedLabel("下属基金份额")}|${spacedLabel("下属分级基金")})[^0-9]{0,20}((?:\\d{6}\\s*){1,8})`));
+  if (!codeRow) return null;
+  const codes: string[] = codeRow[1].replace(/\s+/g, "").match(/\d{6}/g) || [];
+  const index = codes.indexOf(String(fund.code));
+  if (index < 0) return null;
+  const tail = spaced.slice(codeRow.index + codeRow[0].length);
+  const label = new RegExp(`是否\\s*(?:恢复|暂停)\\s*上`).exec(tail);
+  if (!label) return null;
+  const flags: string[] = [];
+  let rest = tail.slice(label.index + label[0].length);
+  while (flags.length < codes.length) {
+    const token = /^[\s　]*(是|否|-)/.exec(rest);
+    if (!token) break;
+    flags.push(token[1]);
+    rest = rest.slice(token[0].length);
+  }
+  if (flags.length < codes.length || flags[index] !== "是") return null;
+  const dates = [...value.matchAll(/恢复(?:大额)?申购(?:日|日期)?[:：]?(20\d{2})年(\d{1,2})月(\d{1,2})日/g)]
+    .map((match) => `${match[1]}-${match[2].padStart(2, "0")}-${match[3].padStart(2, "0")}`);
+  return dates.length ? { effectiveDate: dates.sort().at(-1) } : null;
+}
+
 function parseLimitEvent(text, fund) {
   const value = normalizeExtractedText(text);
   const shareAmount = fund ? parseShareAmount(value, fund) : null;
@@ -230,4 +266,4 @@ function extractPdfLinks(html, baseUrl) {
   return [...new Set(links)].slice(0, 2);
 }
 
-module.exports = { clean, explicitlyUnlimited, extractMentionedCodes, extractPdfLinks, extractRelevantLinks, focusText, htmlToText, inferChannels, normalizeExtractedText, parseAmount, parseEffectiveDate, parseLimitEvent, parseScopedNoticeLimit, parseShareAmount, parseStatus, pdfItemsToText, resourceToHtml, resourceToText };
+module.exports = { clean, explicitlyUnlimited, extractMentionedCodes, extractPdfLinks, extractRelevantLinks, focusText, htmlToText, inferChannels, normalizeExtractedText, parseAmount, parseEffectiveDate, parseLimitEvent, parseResumeNotice, parseScopedNoticeLimit, parseShareAmount, parseStatus, pdfItemsToText, resourceToHtml, resourceToText };
