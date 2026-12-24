@@ -99,7 +99,7 @@
     },
     {
       "code": "161130", "name": "易方达纳斯达克100ETF联接（QDII-LOF）A人民币", "manager": "易方达基金", "adapter": "efunds", "strategy": "passive", "currency": "CNY", "shareClass": "A",
-      "officialSources": [{ "url": "https://e.efunds.com.cn/cart/aips?form=&fundCode=161130", "kind": "product", "channel": { "kind": "direct", "access": "web" } }],
+      "officialSources": [{ "url": "https://www.efunds.com.cn/fund/161130.shtml", "kind": "product", "channel": { "kind": "direct", "access": "web" } }],
       "agency": { "eastmoney": true }, "manualChannels": []
     },
     {
@@ -338,12 +338,12 @@
     },
     {
       "code": "161125", "name": "易方达标普500指数（QDII-LOF）A人民币", "manager": "易方达基金", "adapter": "efunds", "index": "sp500", "strategy": "passive", "currency": "CNY", "shareClass": "A",
-      "officialSources": [{ "url": "https://e.efunds.com.cn/cart/aips?form=&fundCode=161125", "kind": "product", "channel": { "kind": "direct", "access": "web" } }],
+      "officialSources": [{ "url": "https://www.efunds.com.cn/fund/161125.shtml", "kind": "product", "channel": { "kind": "direct", "access": "web" } }],
       "agency": { "eastmoney": true }, "manualChannels": []
     },
     {
       "code": "012860", "name": "易方达标普500指数（QDII-LOF）C人民币", "manager": "易方达基金", "adapter": "efunds", "index": "sp500", "strategy": "passive", "currency": "CNY", "shareClass": "C",
-      "officialSources": [{ "url": "https://e.efunds.com.cn/cart/aips?form=&fundCode=012860", "kind": "product", "channel": { "kind": "direct", "access": "web" } }],
+      "officialSources": [{ "url": "https://www.efunds.com.cn/fund/012860.shtml", "kind": "product", "channel": { "kind": "direct", "access": "web" } }],
       "agency": { "eastmoney": true }, "manualChannels": []
     },
     {

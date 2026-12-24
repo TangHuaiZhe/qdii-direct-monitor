@@ -14,6 +14,7 @@ const dacheng = require("../src/adapters/dacheng");
 const jpmorgan = require("../src/adapters/jpmorgan");
 const guotai = require("../src/adapters/guotai");
 const wanjia = require("../src/adapters/wanjia");
+const efunds = require("../src/adapters/efunds");
 const { adapters } = require("../src/adapters");
 
 test("official adapter produces a direct observation with evidence", async () => {
@@ -748,4 +749,63 @@ test("Guotai checks live subscription status before publishing the daily allowan
     assert.equal(rows[0].limitAmount, amount);
     assert.equal(rows[0].reliability.grade, grade);
   }
+});
+
+test("Efunds reads the public product page purchase banner after the 直销 cart pages turned login-only", async () => {
+  // 2026-12-24: e.efunds.com.cn/cart/aips 与 /cart/subscriptions 全部 302 到登录首页，匿名不可访问。
+  // 真实页面：www.efunds.com.cn/fund/012860.shtml，横幅「暂停申购提醒 / 为了基金的平稳运作，本基金暂停申购、定投等业务」+ 购买按钮 is-disabled。
+  const html = require("node:fs").readFileSync(require("node:path").join(__dirname, "fixtures/efunds-012860-official-page.html"));
+  const rows = await efunds.parseResource({ bytes: html, contentType: "text/html", finalUrl: "https://www.efunds.com.cn/fund/012860.shtml" },
+    { code: "012860", name: "易方达标普500指数（QDII-LOF）C人民币", manager: "易方达基金", currency: "CNY", shareClass: "C" },
+    { kind: "product", channel: { kind: "direct", access: "web" } }, "2026-12-24T02:30:00Z");
+  assert.equal(rows[0].status, "suspended");
+  assert.equal(rows[0].limitAmount, null);
+  // 页面上还有「成立日期 2021-07-19」和一堆公告日期，不能当生效日。
+  assert.equal(rows[0].effectiveDate, null);
+  assert.equal(rows[0].reliability.grade, "A");
+  assert.deepEqual(rows[0].channel, { kind: "direct", access: "web" });
+});
+
+test("Efunds fails closed when the cart page only returns the login landing page", async () => {
+  const html = require("node:fs").readFileSync(require("node:path").join(__dirname, "fixtures/efunds-login-gate.html"));
+  const rows = await efunds.parseResource({ bytes: html, contentType: "text/html", finalUrl: "https://e.efunds.com.cn/" },
+    { code: "012860", name: "易方达标普500指数（QDII-LOF）C人民币", manager: "易方达基金", currency: "CNY", shareClass: "C" },
+    { kind: "product", channel: { kind: "direct", access: "web" } }, "2026-12-24T02:30:00Z");
+  assert.equal(rows[0].status, "unknown");
+  assert.equal(rows[0].reliability.grade, "D");
+});
+
+test("Efunds reads a 限大额 banner with an explicit amount as limited", async () => {
+  const html = [
+    '<html><body><h2><span class="fundname">易方达某基金</span>',
+    '<button class="e-button e-button--yellow e-button--long">购买</button></h2>',
+    '<div class="e-detail-banner__labels p-0">',
+    '<span class="e-detail-banner__label">股票型</span>',
+    '<span class="e-detail-banner__label e-detail-banner__label--warn">限大额</span>',
+    '<div class="e-fund-pane-popover__content"><p>012860 单日累计购买上限10元</p></div>',
+    '</div></section></body></html>'
+  ].join("");
+  const rows = await efunds.parseResource({ bytes: Buffer.from(html), contentType: "text/html", finalUrl: "https://www.efunds.com.cn/fund/012860.shtml" },
+    { code: "012860", name: "易方达标普500指数（QDII-LOF）C人民币", manager: "易方达基金", currency: "CNY", shareClass: "C" },
+    { kind: "product", channel: { kind: "direct", access: "web" } }, "2026-12-24T02:30:00Z");
+  assert.equal(rows[0].status, "limited");
+  assert.equal(rows[0].limitAmount, 10);
+  assert.equal(rows[0].reliability.grade, "A");
+});
+
+test("Efunds reads an enabled 购买 button without any alert label as open", async () => {
+  const html = [
+    '<html><body><h2><span class="fundname">易方达某基金</span>',
+    '<button class="e-button e-button--yellow e-button--long">购买</button></h2>',
+    '<div class="e-detail-banner__labels p-0">',
+    '<span class="e-detail-banner__label">股票型</span>',
+    '<span class="e-detail-banner__label">中风险(R3)</span>',
+    '</div></section></body></html>'
+  ].join("");
+  const rows = await efunds.parseResource({ bytes: Buffer.from(html), contentType: "text/html", finalUrl: "https://www.efunds.com.cn/fund/012860.shtml" },
+    { code: "012860", name: "易方达标普500指数（QDII-LOF）C人民币", manager: "易方达基金", currency: "CNY", shareClass: "C" },
+    { kind: "product", channel: { kind: "direct", access: "web" } }, "2026-12-24T02:30:00Z");
+  assert.equal(rows[0].status, "open");
+  assert.equal(rows[0].limitAmount, null);
+  assert.equal(rows[0].reliability.grade, "A");
 });
