@@ -41,7 +41,11 @@ function normalizeObservation(input: unknown): Observation {
     accountBasis: candidate.accountBasis || "single-fund-account-daily-cumulative", observedAt: candidate.observedAt || new Date().toISOString(),
     effectiveDate: candidate.effectiveDate || null, salesUrl: candidate.salesUrl || null, source: candidate.source || null,
     reliability: candidate.reliability, notes: candidate.notes || [],
-    ...(candidate.carriedForward ? { carriedForward: true } : {})
+    ...(candidate.carriedForward ? { carriedForward: true } : {}),
+    // 临时暂停只在暂停状态下有意义；其它状态留着会被页面误标。
+    ...(candidate.status === "suspended" && typeof candidate.temporarySuspension === "string" && candidate.temporarySuspension
+      ? { temporarySuspension: candidate.temporarySuspension }
+      : {})
   };
   row.key = observationKey(row);
   return row;

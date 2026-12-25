@@ -144,6 +144,24 @@ test("explains the dealer-channel caveat on USD share detail pages only", () => 
   assert.doesNotMatch(renderFundHtml(payload(), "040046"), /美元现汇份额通常只在本公司直销渠道销售/);
 });
 
+test("marks a same-day 港股通/境外休市 suspension as temporary and leaves plain pauses unmarked", () => {
+  const base = payload().rows[0];
+  const temporary = payload({ rows: [
+    { ...base, fundCode: "005827", fundName: "易方达蓝筹精选混合", manager: "易方达基金", shareClass: "",
+      channel: { kind: "direct", access: "web" }, status: "suspended", limitAmount: null, effectiveDate: null,
+      temporarySuspension: "港股通当日不提供服务" }
+  ] });
+  const list = renderHtml(temporary);
+  assert.match(list, /临时暂停/);
+  assert.match(list, /港股通当日不提供服务/);
+  const detail = renderFundHtml(temporary, "005827");
+  assert.match(detail, /「临时暂停」指当日安排导致的暂停（港股通当日不提供服务）/);
+
+  const plain = payload({ rows: [{ ...base, status: "suspended", limitAmount: null, effectiveDate: null }] });
+  assert.doesNotMatch(renderHtml(plain), /临时暂停/);
+  assert.doesNotMatch(renderFundHtml(plain, "040046"), /「临时暂停」指当日安排导致的暂停/);
+});
+
 test("classifies fee color bands at the requested boundaries", () => {
   assert.equal(feeBand(0.8).key, "low");
   assert.equal(feeBand(0.81).key, "normal");

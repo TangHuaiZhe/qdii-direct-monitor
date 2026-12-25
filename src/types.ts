@@ -139,10 +139,16 @@ export interface Observation {
    * Carried rows keep the earlier observedAt/source so the page can label them as stale.
    */
   carriedForward?: boolean;
+  /**
+   * 当日一次性安排导致的暂停（港股通下午不提供服务、境外市场休市等）。
+   * 状态仍是 suspended（当天确实买不了），但这不是额度或产品层面的暂停，
+   * 页面要标出「临时」以免被读成基金长期关闭申赎。
+   */
+  temporarySuspension?: string;
 }
 
-export type ObservationInput = Omit<Observation, "key" | "accountBasis" | "effectiveDate" | "salesUrl" | "source" | "notes" | "carriedForward"> &
-  Partial<Pick<Observation, "accountBasis" | "effectiveDate" | "salesUrl" | "source" | "notes" | "carriedForward">>;
+export type ObservationInput = Omit<Observation, "key" | "accountBasis" | "effectiveDate" | "salesUrl" | "source" | "notes" | "carriedForward" | "temporarySuspension"> &
+  Partial<Pick<Observation, "accountBasis" | "effectiveDate" | "salesUrl" | "source" | "notes" | "carriedForward" | "temporarySuspension">>;
 
 export interface FeeObservation {
   fundCode: string;

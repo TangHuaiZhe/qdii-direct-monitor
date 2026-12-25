@@ -793,6 +793,30 @@ test("Efunds reads a 限大额 banner with an explicit amount as limited", async
   assert.equal(rows[0].reliability.grade, "A");
 });
 
+test("Efunds marks a 暂停申赎 banner caused by 港股通/境外休市 as a temporary suspension", async () => {
+  // 真实页面：www.efunds.com.cn/fund/005827.shtml，横幅「暂停申赎提醒 / 因港股通下午不提供服务，暂停申购、赎回等业务」。
+  // 当天确实买不了（仍是 suspended），但属于当日安排，页面要标「临时暂停」。
+  const html = require("node:fs").readFileSync(require("node:path").join(__dirname, "fixtures/efunds-005827-temporary-banner.html"));
+  const rows = await efunds.parseResource({ bytes: html, contentType: "text/html", finalUrl: "https://www.efunds.com.cn/fund/005827.shtml" },
+    { code: "005827", name: "易方达蓝筹精选混合", manager: "易方达基金", currency: "CNY", shareClass: "" },
+    { kind: "product", channel: { kind: "direct", access: "web" } }, "2026-12-25T01:50:00Z");
+  assert.equal(rows[0].status, "suspended");
+  assert.equal(rows[0].limitAmount, null);
+  assert.equal(rows[0].temporarySuspension, "港股通当日不提供服务");
+  assert.equal(rows[0].reliability.grade, "A");
+});
+
+test("Efunds leaves a plain 暂停申购 banner without a 港股通/休市 reason unmarked", async () => {
+  // 012860 的横幅只说「为了基金的平稳运作，本基金暂停申购、定投等业务」，这不是临时暂停，
+  // 不能挂「临时」标签，否则页面会把长期暂停读成当天休市。
+  const html = require("node:fs").readFileSync(require("node:path").join(__dirname, "fixtures/efunds-012860-official-page.html"));
+  const rows = await efunds.parseResource({ bytes: html, contentType: "text/html", finalUrl: "https://www.efunds.com.cn/fund/012860.shtml" },
+    { code: "012860", name: "易方达标普500指数（QDII-LOF）C人民币", manager: "易方达基金", currency: "CNY", shareClass: "C" },
+    { kind: "product", channel: { kind: "direct", access: "web" } }, "2026-12-25T01:50:00Z");
+  assert.equal(rows[0].status, "suspended");
+  assert.equal(rows[0].temporarySuspension, undefined);
+});
+
 test("Efunds reads an enabled 购买 button without any alert label as open", async () => {
   const html = [
     '<html><body><h2><span class="fundname">易方达某基金</span>',

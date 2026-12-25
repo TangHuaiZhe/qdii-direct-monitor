@@ -35,6 +35,17 @@ function parseEfundsStatus(text) {
   return "unknown";
 }
 
+// 官网横幅里另有一类「暂停申赎提醒」，原因写的是港股通下午不提供服务或境外市场休市。
+// 这种暂停是当日安排，当天确实买不了（状态仍是 suspended），但下一交易日通常自动恢复，
+// 不能和额度/产品层面的长期暂停混为一谈：按页面要求标出「临时」。
+function temporarySuspensionReason(text) {
+  const compact = String(text || "").replace(/\s+/g, "");
+  if (!/暂停/.test(compact)) return null;
+  if (/港股通/.test(compact)) return "港股通当日不提供服务";
+  if (/境外(?:市场)?休市/.test(compact)) return "境外市场休市";
+  return null;
+}
+
 class EfundsAdapter extends OfficialDirectAdapter {
   constructor(spec: ConstructorParameters<typeof OfficialDirectAdapter>[0]) { super(spec); }
 
@@ -44,7 +55,14 @@ class EfundsAdapter extends OfficialDirectAdapter {
       const snapshot = bannerSnapshot(html);
       // 登录页/首页没有交易横幅，按原样交给通用链路 → unknown/D（失败关闭）。
       if (snapshot) {
-        return super.parseResource({ bytes: Buffer.from(snapshot), contentType: "text/html", finalUrl: resource.finalUrl }, fund, source, observedAt);
+        const rows = await super.parseResource({ bytes: Buffer.from(snapshot), contentType: "text/html", finalUrl: resource.finalUrl }, fund, source, observedAt);
+        const temporary = temporarySuspensionReason(snapshot);
+        if (temporary) {
+          for (const row of rows) {
+            if (row.status === "suspended") row.temporarySuspension = temporary;
+          }
+        }
+        return rows;
       }
     }
     return super.parseResource(resource, fund, source, observedAt);
