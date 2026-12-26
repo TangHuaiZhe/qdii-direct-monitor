@@ -1,7 +1,7 @@
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { amountLabel, analyticsSnippet, feeBand, feeLabel, formatPremium, rankPurchasableFunds, reliabilityReasonLabel, renderFundHtml, renderHtml, renderOnsiteFundHtml, onsiteSectionHtml } = require("../src/report");
+const { amountLabel, analyticsSnippet, feedbackMailto, feeBand, feeLabel, formatPremium, rankPurchasableFunds, reliabilityReasonLabel, renderFundHtml, renderHtml, renderOnsiteFundHtml, onsiteSectionHtml } = require("../src/report");
 
 function payload(overrides = {}) {
   return { observedAt: "2026-08-29T04:47:59.125Z", gitCommit: "0123456789abcdef0123456789abcdef01234567", warnings: [], changes: [], fees: [{
@@ -231,6 +231,31 @@ test("renders an indexable fund detail page", () => {
   assert.match(html, /nth-child\(4\).*display:none/);
   assert.match(html, /\.metric>div\{[^}]*background:var\(--paper\)/);
   assert.match(html, /\.metric span\{color:var\(--muted\)/);
+});
+
+test("provides a no-login mailto feedback entry on list and detail pages", () => {
+  const pages = [
+    { html: renderHtml(payload()), subject: "【网站反馈】QDII 额度监控", page: "https://tanghuaizhe.github.io/qdii-direct-monitor/" },
+    { html: renderFundHtml(payload(), "040046"), subject: "【网站反馈】040046 华安纳指", page: "https://tanghuaizhe.github.io/qdii-direct-monitor/funds/040046/" },
+    { html: renderOnsiteFundHtml(onsitePayload(), "513100"), subject: "【网站反馈】513100 纳指ETF国泰", page: "https://tanghuaizhe.github.io/qdii-direct-monitor/onsite/513100/" }
+  ];
+
+  for (const { html, subject, page } of pages) {
+    const match = html.match(/class="feedback-link" href="([^"]+)"/);
+    assert.ok(match, `expected feedback link for ${page}`);
+    const href = match[1].replace(/&amp;/g, "&");
+    assert.match(href, /^mailto:tanghuaizhe@me\.com\?/);
+    const url = new URL(href);
+    assert.equal(url.searchParams.get("subject"), subject);
+    assert.match(url.searchParams.get("body") || "", new RegExp(`页面：${page.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`));
+    assert.match(html, /无需登录/);
+  }
+});
+
+test("builds feedback mailto content with fund context", () => {
+  const url = new URL(feedbackMailto({ code: "040046", name: "华安纳指", pageUrl: "https://example.com/fund/" }));
+  assert.equal(url.searchParams.get("subject"), "【网站反馈】040046 华安纳指");
+  assert.match(url.searchParams.get("body"), /基金代码：040046/);
 });
 
 test("renders fund notice page and latest quota document links on detail pages", () => {
