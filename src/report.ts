@@ -24,45 +24,54 @@ function analyticsSnippet() {
 
 type FeedbackOptions = { code?: string; name?: string; pageUrl?: string };
 
-function feedbackBody({ code = "", pageUrl = SITE_URL }: FeedbackOptions = {}) {
-  const bodyLines = ["我想反馈：", "", "", "————"];
-  if (pageUrl) bodyLines.push(`页面：${pageUrl}`);
-  if (code) bodyLines.push(`基金代码：${code}`);
-  return bodyLines.join("\n");
-}
+const FEEDBACK_FORM_ENDPOINT = `https://formsubmit.co/${FEEDBACK_EMAIL}`;
+const FEEDBACK_AJAX_ENDPOINT = `https://formsubmit.co/ajax/${FEEDBACK_EMAIL}`;
 
-function feedbackMailto({ code = "", name = "", pageUrl = SITE_URL }: FeedbackOptions = {}) {
-  const fundLabel = code ? `${code}${name ? ` ${name}` : ""}` : "";
-  const subject = fundLabel ? `【网站反馈】${fundLabel}` : "【网站反馈】QDII 额度监控";
-  return `mailto:${FEEDBACK_EMAIL}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(feedbackBody({ code, pageUrl }))}`;
+function feedbackSubject({ code = "", name = "" }: FeedbackOptions = {}) {
+  const fundLabel = code ? `${code}${name ? ` ${name}` : ""}` : "QDII 额度监控";
+  return `【网站反馈】${fundLabel}`;
 }
 
 function feedbackPanelHtml(options: FeedbackOptions = {}, variant: "topbar" | "inline" = "topbar") {
-  const body = feedbackBody(options);
-  const mailto = feedbackMailto(options);
+  const fieldId = escapeHtml(options.code || "site");
+  const subject = feedbackSubject(options);
+  const pageUrl = options.pageUrl || SITE_URL;
+  const contextFields = [
+    `<input type="hidden" name="page" value="${escapeHtml(pageUrl)}">`,
+    options.code ? `<input type="hidden" name="fundCode" value="${escapeHtml(options.code)}">` : "",
+    options.name ? `<input type="hidden" name="fundName" value="${escapeHtml(options.name)}">` : ""
+  ].filter(Boolean).join("");
+
   return `<details class="feedback-widget feedback-widget--${variant}">
-<summary class="feedback-link" title="查看无需登录的反馈方式">问题反馈</summary>
+<summary class="feedback-link" title="提交问题反馈">问题反馈</summary>
 <div class="feedback-panel" role="dialog" aria-label="问题反馈">
-<p class="feedback-title">无需登录，可直接发邮件</p>
-<p class="feedback-hint">若邮件应用没有自动打开，可复制下方内容，手动发送到 <a href="mailto:${FEEDBACK_EMAIL}">${FEEDBACK_EMAIL}</a>。</p>
-<label class="feedback-field-label" for="feedback-content-${escapeHtml(options.code || "site")}">反馈内容</label>
-<textarea id="feedback-content-${escapeHtml(options.code || "site")}" class="feedback-content" rows="6" readonly>${escapeHtml(body)}</textarea>
-<div class="feedback-actions">
-<a class="feedback-mail-button" href="${escapeHtml(mailto)}">打开邮件应用</a>
-<button class="feedback-copy-button" type="button" data-feedback-copy>复制反馈内容</button>
-</div>
+<p class="feedback-title">提交反馈</p>
+<p class="feedback-hint">无需登录，提交后会转发到维护者邮箱。</p>
+<form class="feedback-form" method="POST" action="${FEEDBACK_FORM_ENDPOINT}" data-ajax-action="${FEEDBACK_AJAX_ENDPOINT}">
+<input type="hidden" name="_subject" value="${escapeHtml(subject)}">
+<input type="hidden" name="_template" value="table">
+<input type="hidden" name="_captcha" value="false">
+<input class="feedback-honey" type="text" name="_honey" tabindex="-1" autocomplete="off" aria-hidden="true">
+${contextFields}
+<label class="feedback-field-label" for="feedback-email-${fieldId}">回复邮箱（可选）</label>
+<input id="feedback-email-${fieldId}" class="feedback-input" type="email" name="email" autocomplete="email" placeholder="name@example.com">
+<label class="feedback-field-label" for="feedback-message-${fieldId}">反馈内容</label>
+<textarea id="feedback-message-${fieldId}" class="feedback-input feedback-message" name="message" rows="5" maxlength="4000" required placeholder="请描述错误数据、问题或建议…"></textarea>
+<div class="feedback-actions"><button class="feedback-submit" type="submit">提交反馈</button></div>
 <p class="feedback-status" role="status" aria-live="polite"></p>
+<noscript><p class="feedback-hint">未启用 JavaScript 时，提交后会跳转到表单服务确认页。</p></noscript>
+</form>
 </div>
 </details>`;
 }
 
 function feedbackNoteHtml(options: FeedbackOptions = {}) {
-  return `<div class="detail-feedback">${feedbackPanelHtml(options, "inline")}<span>点击展开反馈内容，可复制或打开邮件，无需登录本站</span></div>`;
+  return `<div class="detail-feedback">${feedbackPanelHtml(options, "inline")}<span>无需登录，也不用配置邮件客户端</span></div>`;
 }
 
-const FEEDBACK_CSS = `.feedback-widget{position:relative;display:inline-block}.feedback-widget>summary{display:inline-flex;align-items:center;min-height:34px;padding:0 12px;border:1px solid var(--line-strong,#d3d5db);border-radius:9px;background:#fff;color:var(--ink-soft,#3f434b);font-size:13px;font-weight:700;cursor:pointer;list-style:none;white-space:nowrap}.feedback-widget>summary::-webkit-details-marker{display:none}.feedback-widget>summary:hover,.feedback-widget[open]>summary{border-color:var(--primary,#0066cc);color:var(--primary,#0066cc)}.feedback-panel{display:none}.feedback-widget[open] .feedback-panel{display:block}.feedback-widget--topbar .feedback-panel{position:absolute;right:0;top:calc(100% + 8px);z-index:40;width:min(380px,calc(100vw - 32px));padding:16px;border:1px solid var(--line,#e4e5e9);border-radius:14px;background:#fff;box-shadow:0 16px 40px #1d1d1f24}.feedback-widget--inline{display:block;max-width:560px;margin:16px 0 0}.feedback-widget--inline .feedback-panel{margin-top:10px;padding:16px;border:1px solid #c5defa;border-radius:14px;background:#f8fbff}.feedback-title{margin:0 0 6px;font-weight:800;color:var(--ink,#1d1d1f)}.feedback-hint{margin:0 0 10px;color:var(--muted,#626268);font-size:12px;line-height:1.6}.feedback-field-label{display:block;margin-bottom:5px;color:var(--muted,#626268);font-size:12px;font-weight:700}.feedback-content{width:100%;min-height:112px;padding:10px;border:1px solid var(--line,#d3d5db);border-radius:9px;background:#fff;color:var(--ink,#1d1d1f);font:12px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace;resize:vertical}.feedback-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}.feedback-mail-button,.feedback-copy-button{display:inline-flex;align-items:center;justify-content:center;min-height:34px;padding:0 14px;border-radius:999px;font:700 13px/1 inherit;text-decoration:none;cursor:pointer}.feedback-mail-button{border:1px solid #c5defa;background:#e8f2ff;color:#0066cc}.feedback-mail-button:hover{background:#dcecff}.feedback-copy-button{border:1px solid var(--line-strong,#d3d5db);background:#fff;color:var(--ink-soft,#3f434b)}.feedback-copy-button:hover{border-color:#0066cc;color:#0066cc}.feedback-status{min-height:18px;margin:8px 0 0;color:#137552;font-size:12px}.detail-feedback{margin:16px 0 0}.detail-feedback>span{display:block;margin-top:8px;color:var(--muted,#626268);font-size:12px}@media(max-width:650px){.feedback-widget--topbar .feedback-panel{right:auto;left:0;width:min(360px,calc(100vw - 20px))}.feedback-actions>*{flex:1}}`;
+const FEEDBACK_CSS = `.feedback-widget{position:relative;display:inline-block}.feedback-widget>summary{display:inline-flex;align-items:center;min-height:34px;padding:0 12px;border:1px solid var(--line-strong,#d3d5db);border-radius:9px;background:#fff;color:var(--ink-soft,#3f434b);font-size:13px;font-weight:700;cursor:pointer;list-style:none;white-space:nowrap}.feedback-widget>summary::-webkit-details-marker{display:none}.feedback-widget>summary:hover,.feedback-widget[open]>summary{border-color:var(--primary,#0066cc);color:var(--primary,#0066cc)}.feedback-panel{display:none}.feedback-widget[open] .feedback-panel{display:block}.feedback-widget--topbar .feedback-panel{position:absolute;right:0;top:calc(100% + 8px);z-index:40;width:min(400px,calc(100vw - 32px));padding:16px;border:1px solid var(--line,#e4e5e9);border-radius:14px;background:#fff;box-shadow:0 16px 40px #1d1d1f24}.feedback-widget--inline{display:block;max-width:560px;margin:16px 0 0}.feedback-widget--inline .feedback-panel{margin-top:10px;padding:16px;border:1px solid #c5defa;border-radius:14px;background:#f8fbff}.feedback-title{margin:0 0 6px;font-weight:800;color:var(--ink,#1d1d1f)}.feedback-hint{margin:0 0 10px;color:var(--muted,#626268);font-size:12px;line-height:1.6}.feedback-field-label{display:block;margin:10px 0 5px;color:var(--muted,#626268);font-size:12px;font-weight:700}.feedback-input{width:100%;padding:9px 10px;border:1px solid var(--line,#d3d5db);border-radius:9px;background:#fff;color:var(--ink,#1d1d1f);font:13px/1.5 inherit}.feedback-message{min-height:112px;resize:vertical}.feedback-honey{display:none!important}.feedback-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}.feedback-submit{display:inline-flex;align-items:center;justify-content:center;min-height:36px;padding:0 16px;border:1px solid #0066cc;border-radius:999px;background:#0066cc;color:#fff;font:700 13px/1 inherit;cursor:pointer}.feedback-submit:hover{background:#0057ad}.feedback-submit:disabled{opacity:.6;cursor:wait}.feedback-status{min-height:18px;margin:8px 0 0;color:#137552;font-size:12px;line-height:1.5}.feedback-status.is-error{color:#9a2f36}.detail-feedback{margin:16px 0 0}.detail-feedback>span{display:block;margin-top:8px;color:var(--muted,#626268);font-size:12px}@media(max-width:650px){.feedback-widget--topbar .feedback-panel{right:auto;left:0;width:min(380px,calc(100vw - 20px))}.feedback-actions>*{flex:1}}`;
 
-const FEEDBACK_SCRIPT = `<script>(()=>{const closeOutside=(event)=>{if(event.key==="Escape")document.querySelectorAll(".feedback-widget[open]").forEach((widget)=>widget.removeAttribute("open"));if(event.type==="click"&&!event.target.closest(".feedback-widget"))document.querySelectorAll(".feedback-widget[open]").forEach((widget)=>widget.removeAttribute("open"))};document.addEventListener("click",closeOutside);document.addEventListener("keydown",closeOutside);document.addEventListener("click",async(event)=>{const button=event.target.closest("[data-feedback-copy]");if(!button)return;const widget=button.closest(".feedback-widget");const area=widget?.querySelector(".feedback-content");const status=widget?.querySelector(".feedback-status");const text=area?.value||"";try{await navigator.clipboard.writeText(text);if(status)status.textContent="已复制，可粘贴到邮件或其他反馈渠道。"}catch(error){area?.focus();area?.select();const copied=document.execCommand("copy");if(status)status.textContent=copied?"已复制，可粘贴到邮件或其他反馈渠道。":"请手动选择文本后复制。";}});})();</script>`;
+const FEEDBACK_SCRIPT = `<script>(()=>{const closeOutside=(event)=>{if(event.key==="Escape")document.querySelectorAll(".feedback-widget[open]").forEach((widget)=>widget.removeAttribute("open"));if(event.type==="click"&&!event.target.closest(".feedback-widget"))document.querySelectorAll(".feedback-widget[open]").forEach((widget)=>widget.removeAttribute("open"))};document.addEventListener("click",closeOutside);document.addEventListener("keydown",closeOutside);document.addEventListener("submit",async(event)=>{const form=event.target.closest?.(".feedback-form");if(!form)return;event.preventDefault();const status=form.querySelector(".feedback-status");const button=form.querySelector(".feedback-submit");if(status){status.classList.remove("is-error");status.textContent="正在提交…";}if(button)button.disabled=true;try{const response=await fetch(form.dataset.ajaxAction||form.action,{method:"POST",headers:{Accept:"application/json"},body:new FormData(form)});const data=await response.json().catch(()=>({}));if(!response.ok||data.success===false||data.success==="false")throw new Error(data.message||"提交失败");form.reset();if(status)status.textContent="已提交，感谢反馈。";}catch(error){if(status){status.classList.add("is-error");status.textContent="提交失败，请稍后重试，或直接发邮件至 ${FEEDBACK_EMAIL}。";}}finally{if(button)button.disabled=false;}});})();</script>`;
 
 function statusLabel(status) {
   return { open: "开放申购", limited: "限额申购", suspended: "暂停申购", "not-sold": "渠道不代售", unavailable: "不可申购", unknown: "状态未知" }[status] || status;
@@ -959,4 +968,4 @@ ${onsiteSectionHtml(payload)}
 </script><script>${ONSITE_SCRIPT}</script>${FEEDBACK_SCRIPT}</body></html>`;
 }
 
-module.exports = { aggregateStatus, amountLabel, analyticsSnippet, channelLabel, classifyWarnings, escapeHtml, feedbackMailto, feeBand, feeLabel, formatPremium, onsiteSectionHtml, purchaseSummaryHtml, rankPurchasableFunds, reliabilityReasonLabel, renderFundHtml, renderHtml, renderOnsiteFundHtml, statusLabel, strategyLabel, timelineSectionHtml, warningsSummaryHtml };
+module.exports = { aggregateStatus, amountLabel, analyticsSnippet, channelLabel, classifyWarnings, escapeHtml, feedbackSubject, feeBand, feeLabel, formatPremium, onsiteSectionHtml, purchaseSummaryHtml, rankPurchasableFunds, reliabilityReasonLabel, renderFundHtml, renderHtml, renderOnsiteFundHtml, statusLabel, strategyLabel, timelineSectionHtml, warningsSummaryHtml };

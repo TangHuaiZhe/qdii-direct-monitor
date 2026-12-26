@@ -1,7 +1,7 @@
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { amountLabel, analyticsSnippet, feedbackMailto, feeBand, feeLabel, formatPremium, rankPurchasableFunds, reliabilityReasonLabel, renderFundHtml, renderHtml, renderOnsiteFundHtml, onsiteSectionHtml } = require("../src/report");
+const { amountLabel, analyticsSnippet, feedbackSubject, feeBand, feeLabel, formatPremium, rankPurchasableFunds, reliabilityReasonLabel, renderFundHtml, renderHtml, renderOnsiteFundHtml, onsiteSectionHtml } = require("../src/report");
 
 function payload(overrides = {}) {
   return { observedAt: "2026-08-29T04:47:59.125Z", gitCommit: "0123456789abcdef0123456789abcdef01234567", warnings: [], changes: [], fees: [{
@@ -233,7 +233,7 @@ test("renders an indexable fund detail page", () => {
   assert.match(html, /\.metric span\{color:var\(--muted\)/);
 });
 
-test("provides a no-login mailto feedback entry on list and detail pages", () => {
+test("provides a no-login feedback form on list and detail pages", () => {
   const pages = [
     { html: renderHtml(payload()), subject: "【网站反馈】QDII 额度监控", page: "https://tanghuaizhe.github.io/qdii-direct-monitor/" },
     { html: renderFundHtml(payload(), "040046"), subject: "【网站反馈】040046 华安纳指", page: "https://tanghuaizhe.github.io/qdii-direct-monitor/funds/040046/" },
@@ -242,25 +242,28 @@ test("provides a no-login mailto feedback entry on list and detail pages", () =>
 
   for (const { html, subject, page } of pages) {
     assert.match(html, /<details class="feedback-widget[^"]*">[\s\S]*<summary class="feedback-link"[^>]*>问题反馈<\/summary>/, `expected expandable feedback entry for ${page}`);
-    const match = html.match(/class="feedback-mail-button" href="([^"]+)"/);
-    assert.ok(match, `expected mail fallback action for ${page}`);
-    const href = match[1].replace(/&amp;/g, "&");
-    assert.match(href, /^mailto:tanghuaizhe@me\.com\?/);
-    const url = new URL(href);
-    assert.equal(url.searchParams.get("subject"), subject);
-    const textarea = html.match(/<textarea[^>]*class="feedback-content"[^>]*>([\s\S]*?)<\/textarea>/);
-    assert.ok(textarea, `expected copyable feedback text for ${page}`);
-    assert.match(textarea[1], new RegExp(`页面：${page.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`));
-    assert.match(html, /data-feedback-copy/);
-    assert.match(html, /navigator\.clipboard/);
+    assert.match(html, /<form class="feedback-form" method="POST" action="https:\/\/formsubmit\.co\/tanghuaizhe@me\.com"/);
+    assert.match(html, /data-ajax-action="https:\/\/formsubmit\.co\/ajax\/tanghuaizhe@me\.com"/);
+    assert.match(html, /<textarea[^>]*name="message"[^>]*required/);
+    assert.match(html, /<input[^>]*type="email"[^>]*name="email"/);
+    assert.match(html, /<input type="hidden" name="_captcha" value="false">/);
+    assert.match(html, /<input class="feedback-honey"[^>]*name="_honey"/);
+    assert.match(html, /fetch\(form\.dataset\.ajaxAction/);
     assert.match(html, /无需登录/);
+
+    const subjectMatch = html.match(/<input type="hidden" name="_subject" value="([^"]+)">/);
+    assert.ok(subjectMatch, `expected subject field for ${page}`);
+    assert.equal(subjectMatch[1], subject);
+
+    const pageMatch = html.match(/<input type="hidden" name="page" value="([^"]+)">/);
+    assert.ok(pageMatch, `expected page field for ${page}`);
+    assert.equal(pageMatch[1], page);
   }
 });
 
-test("builds feedback mailto content with fund context", () => {
-  const url = new URL(feedbackMailto({ code: "040046", name: "华安纳指", pageUrl: "https://example.com/fund/" }));
-  assert.equal(url.searchParams.get("subject"), "【网站反馈】040046 华安纳指");
-  assert.match(url.searchParams.get("body"), /基金代码：040046/);
+test("builds feedback subject with fund context", () => {
+  assert.equal(feedbackSubject({ code: "040046", name: "华安纳指" }), "【网站反馈】040046 华安纳指");
+  assert.equal(feedbackSubject({}), "【网站反馈】QDII 额度监控");
 });
 
 test("renders fund notice page and latest quota document links on detail pages", () => {
