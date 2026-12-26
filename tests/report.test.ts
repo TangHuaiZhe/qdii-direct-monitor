@@ -241,13 +241,18 @@ test("provides a no-login mailto feedback entry on list and detail pages", () =>
   ];
 
   for (const { html, subject, page } of pages) {
-    const match = html.match(/class="feedback-link" href="([^"]+)"/);
-    assert.ok(match, `expected feedback link for ${page}`);
+    assert.match(html, /<details class="feedback-widget[^"]*">[\s\S]*<summary class="feedback-link"[^>]*>问题反馈<\/summary>/, `expected expandable feedback entry for ${page}`);
+    const match = html.match(/class="feedback-mail-button" href="([^"]+)"/);
+    assert.ok(match, `expected mail fallback action for ${page}`);
     const href = match[1].replace(/&amp;/g, "&");
     assert.match(href, /^mailto:tanghuaizhe@me\.com\?/);
     const url = new URL(href);
     assert.equal(url.searchParams.get("subject"), subject);
-    assert.match(url.searchParams.get("body") || "", new RegExp(`页面：${page.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`));
+    const textarea = html.match(/<textarea[^>]*class="feedback-content"[^>]*>([\s\S]*?)<\/textarea>/);
+    assert.ok(textarea, `expected copyable feedback text for ${page}`);
+    assert.match(textarea[1], new RegExp(`页面：${page.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`));
+    assert.match(html, /data-feedback-copy/);
+    assert.match(html, /navigator\.clipboard/);
     assert.match(html, /无需登录/);
   }
 });
