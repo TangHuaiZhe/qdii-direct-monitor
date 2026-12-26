@@ -652,6 +652,53 @@ test("Baoying picks the latest fund-level limit notice and ignores holiday notic
   assert.equal(notice.pubDate, "2026-09-24 08:49:58");
 });
 
+test("Baoying marks the non-trading-day page suspension as temporary instead of a product-level pause", async () => {
+  // 2026-12-26 是周六，且 2026-12-25（美国圣诞节）已在年度公告的暂停名单里，宝盈官网产品页
+  // 「基金状态」整体变成「暂停申购赎回」；但最近一份申购类公告仍是 2026-09-24 的 10 元限额公告，
+  // 所以这是境外休市/非交易日这类日程性暂停，必须标「临时暂停」而不是产品层面暂停。
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const page = fs.readFileSync(path.join(__dirname, "fixtures/baoying-019736-holiday-suspension.html"));
+  const fund = { code: "019736", name: "宝盈纳斯达克100指数发起（QDII）A人民币", manager: "宝盈基金", currency: "CNY", shareClass: "A",
+    officialSources: [{ url: "http://www.byfunds.com/fundDetail/019736/index.html", kind: "product", channel: { kind: "direct", access: "web" }, followLinks: false }] };
+  const limitTitle = "宝盈纳斯达克100指数型发起式证券投资基金（QDII）调整大额申购、定期定额投资业务限制金额的公告";
+  const holidayTitle = "宝盈纳斯达克100指数型发起式证券投资基金（QDII）2026年境外主要市场节假日及非交易日暂停申购、赎回等交易类业务的公告";
+  const payloadFor = (withHoliday) => ({ data: { list: [
+    ...(withHoliday ? [{ title: holidayTitle, pubDate: "2026-01-07 08:36:43", attachmentUrl: "/holiday.pdf" }] : []),
+    { title: limitTitle, pubDate: "2026-09-24 08:49:58", attachmentUrl: "/limit.pdf" }
+  ] } });
+  // Real 2026-09-24 notice PDF (10 元 per class from 2026-09-28), still the governing limit notice.
+  const limitPdf = fs.readFileSync(path.join(__dirname, "fixtures/baoying-20260924-limit.pdf"));
+  const contextFor = (withHoliday, html) => ({ observedAt: "2026-12-26T02:30:00Z", warnings: [], timeoutMs: 10,
+    fetchResource: async (url) => {
+      if (/fundDetail/.test(url)) return { bytes: html, contentType: "text/html", finalUrl: url };
+      if (/getFundInfo/.test(url)) return { bytes: Buffer.from(JSON.stringify({ data: { productId: 340179 } })), contentType: "application/json", finalUrl: url };
+      if (/productAnn/.test(url)) return { bytes: Buffer.from(JSON.stringify(payloadFor(withHoliday))), contentType: "application/json", finalUrl: url };
+      return { bytes: limitPdf, contentType: "application/pdf", finalUrl: url };
+    } });
+  const rows = await baoying.collect(fund, contextFor(true, page));
+  const direct = rows.find((row) => row.channel.kind === "direct" && row.source.kind === "product");
+  assert.equal(direct.status, "suspended");
+  assert.equal(direct.reliability.grade, "A");
+  assert.equal(direct.temporarySuspension, "境外市场休市或非交易日");
+  const limited = rows.find((row) => row.status === "limited");
+  assert.equal(limited.limitAmount, 10);
+  assert.equal(limited.effectiveDate, "2026-09-28");
+
+  // 没有当年那份境外休市公告时，页面暂停只能按普通暂停记录。
+  const unmarked = await baoying.collect(fund, contextFor(false, page));
+  const unmarkedDirect = unmarked.find((row) => row.channel.kind === "direct" && row.source.kind === "product");
+  assert.equal(unmarkedDirect.status, "suspended");
+  assert.equal(unmarkedDirect.temporarySuspension, undefined);
+
+  // 页面只停申购、赎回照常（真正额度/产品层面暂停的写法），即使有休市公告也不标临时。
+  const onlyBuy = Buffer.from("019736 宝盈纳斯达克100指数发起（QDII）A人民币 基金状态： 暂停申购 起购金额 1元");
+  const plain = await baoying.collect(fund, contextFor(true, onlyBuy));
+  const plainDirect = plain.find((row) => row.channel.kind === "direct" && row.source.kind === "product");
+  assert.equal(plainDirect.status, "suspended");
+  assert.equal(plainDirect.temporarySuspension, undefined);
+});
+
 
 test("Dacheng discovers the latest official subscription notice list", () => {
   const payload = { results: [{ data: [
