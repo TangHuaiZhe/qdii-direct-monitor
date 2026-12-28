@@ -653,9 +653,9 @@ test("Baoying picks the latest fund-level limit notice and ignores holiday notic
 });
 
 test("Baoying marks the non-trading-day page suspension as temporary instead of a product-level pause", async () => {
-  // 2026-12-26 是周六，且 2026-12-25（美国圣诞节）已在年度公告的暂停名单里，宝盈官网产品页
-  // 「基金状态」整体变成「暂停申购赎回」；但最近一份申购类公告仍是 2026-09-24 的 10 元限额公告，
-  // 所以这是境外休市/非交易日这类日程性暂停，必须标「临时暂停」而不是产品层面暂停。
+  // 2026-12-25（美国圣诞节）在年度公告的暂停名单里，宝盈官网产品页「基金状态」整体变成
+  // 「暂停申购赎回」；最近一份申购类公告仍是 2026-09-24 的 10 元限额公告，所以这是境外休市/
+  // 非交易日这类日程性暂停，必须标「临时暂停」而不是产品层面暂停。
   const fs = require("node:fs");
   const path = require("node:path");
   const page = fs.readFileSync(path.join(__dirname, "fixtures/baoying-019736-holiday-suspension.html"));
@@ -669,11 +669,14 @@ test("Baoying marks the non-trading-day page suspension as temporary instead of 
   ] } });
   // Real 2026-09-24 notice PDF (10 元 per class from 2026-09-28), still the governing limit notice.
   const limitPdf = fs.readFileSync(path.join(__dirname, "fixtures/baoying-20260924-limit.pdf"));
-  const contextFor = (withHoliday, html) => ({ observedAt: "2026-12-26T02:30:00Z", warnings: [], timeoutMs: 10,
+  // Real 2026 annual holiday notice PDF: 1/19、4/3、5/25、7/3、9/7、11/26、12/25。
+  const holidayPdf = fs.readFileSync(path.join(__dirname, "fixtures/baoying-2026-holiday-notice.pdf"));
+  const contextFor = (withHoliday, html, observedAt = "2026-12-25T02:30:00Z", holidayBytes = holidayPdf) => ({ observedAt, warnings: [], timeoutMs: 10,
     fetchResource: async (url) => {
       if (/fundDetail/.test(url)) return { bytes: html, contentType: "text/html", finalUrl: url };
       if (/getFundInfo/.test(url)) return { bytes: Buffer.from(JSON.stringify({ data: { productId: 340179 } })), contentType: "application/json", finalUrl: url };
       if (/productAnn/.test(url)) return { bytes: Buffer.from(JSON.stringify(payloadFor(withHoliday))), contentType: "application/json", finalUrl: url };
+      if (/holiday\.pdf/.test(url)) return { bytes: holidayBytes, contentType: "application/pdf", finalUrl: url };
       return { bytes: limitPdf, contentType: "application/pdf", finalUrl: url };
     } });
   const rows = await baoying.collect(fund, contextFor(true, page));
@@ -685,11 +688,27 @@ test("Baoying marks the non-trading-day page suspension as temporary instead of 
   assert.equal(limited.limitAmount, 10);
   assert.equal(limited.effectiveDate, "2026-09-28");
 
+  // 2026-12-28（周一）已过名单里的 12-25，产品页仍挂着「暂停申购赎回」= 页面没跟着恢复；
+  // 此时不能拿这份滞后的 A 级页面盖掉仍有效的 10 元限额公告，直接按公告的限额登记。
+  const staleRows = await baoying.collect(fund, contextFor(true, page, "2026-12-28T02:50:00Z"));
+  assert.equal(staleRows.some((row) => row.source.kind === "product"), false);
+  const settled = staleRows.find((row) => row.channel.kind === "direct" && row.status === "limited");
+  assert.equal(settled.limitAmount, 10);
+  assert.equal(settled.effectiveDate, "2026-09-28");
+  assert.equal(settled.reliability.grade, "B");
+  assert.equal(staleRows.some((row) => row.temporarySuspension), false);
+
   // 没有当年那份境外休市公告时，页面暂停只能按普通暂停记录。
   const unmarked = await baoying.collect(fund, contextFor(false, page));
   const unmarkedDirect = unmarked.find((row) => row.channel.kind === "direct" && row.source.kind === "product");
   assert.equal(unmarkedDirect.status, "suspended");
   assert.equal(unmarkedDirect.temporarySuspension, undefined);
+
+  // 名单读不出来（比如公告换成图片版）时不改写页面结论，保持「暂停 + 临时」的保守口径。
+  const unreadable = await baoying.collect(fund, contextFor(true, page, "2026-12-28T02:50:00Z", limitPdf));
+  const unreadableDirect = unreadable.find((row) => row.channel.kind === "direct" && row.source.kind === "product");
+  assert.equal(unreadableDirect.status, "suspended");
+  assert.equal(unreadableDirect.temporarySuspension, "境外市场休市或非交易日");
 
   // 页面只停申购、赎回照常（真正额度/产品层面暂停的写法），即使有休市公告也不标临时。
   const onlyBuy = Buffer.from("019736 宝盈纳斯达克100指数发起（QDII）A人民币 基金状态： 暂停申购 起购金额 1元");
@@ -697,6 +716,14 @@ test("Baoying marks the non-trading-day page suspension as temporary instead of 
   const plainDirect = plain.find((row) => row.channel.kind === "direct" && row.source.kind === "product");
   assert.equal(plainDirect.status, "suspended");
   assert.equal(plainDirect.temporarySuspension, undefined);
+});
+
+test("Baoying reads the 2026 holiday list into exact suspension dates", () => {
+  const text = "境外主要市场节假日/非交易日 节假日名称/非交易日原因 2026年1月19日 美国马丁·路德·金纪念日 2026 年 12 月 25 日 美国圣诞节 宝盈基金管理有限公司 2026 年 1 月 7 日";
+  const dates = baoying.holidayDatesFromText(text);
+  assert.deepEqual([...dates].sort(), ["2026-01-19", "2026-12-25"]);
+  assert.equal(baoying.shanghaiDate("2026-12-25T15:30:00Z"), "2026-12-25");
+  assert.equal(baoying.shanghaiDate("2026-12-27T16:30:00Z"), "2026-12-28");
 });
 
 
