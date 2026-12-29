@@ -218,6 +218,9 @@ function purchaseSummaryHtml(rows, fees = []) {
 }
 
 const ONSITE_INDEX_LABELS = { nasdaq100: "纳指100", sp500: "标普500" };
+// 场内的基金简称多为「纳指ETF某某」，名称里没有「纳斯达克」，所以指数别名要进检索串，
+// 否则搜「纳斯达克」查不到任何场内基金。
+const ONSITE_INDEX_SEARCH_ALIASES = { nasdaq100: "纳斯达克100 nasdaq100", sp500: "标普500 sp500" };
 const ONSITE_SOURCE_LABELS = { "exchange-quote": "交易所行情", nav: "净值来源", "nav-history": "历史净值", iopv: "参考净值" };
 
 function onsiteIndexLabel(index) {
@@ -297,6 +300,9 @@ const ONSITE_SECTION_CSS = `
 .onsite-stat dd small{font-size:12px;font-weight:600;color:var(--muted)}
 .onsite-stat-note{display:block;margin-top:3px;color:var(--muted);font-size:11px;line-height:1.4}
 .onsite-filters{display:flex;flex-wrap:wrap;align-items:flex-end;gap:10px 16px;margin:4px 0 12px}
+/* 场内搜索固定宽度靠左、筛选项靠右：不让搜索框吃满整行，否则两个筛选组会被挤到页边。 */
+.onsite-filters .search{flex:0 1 320px;min-width:200px}
+.onsite-filters .filter-group:first-of-type{margin-left:auto}
 .onsite-table-wrap{margin-top:10px;overflow-x:auto}
 #onsite-table{min-width:1040px;table-layout:auto;font-size:13px}
 #onsite-table th,#onsite-table td{padding:8px 10px;vertical-align:top}
@@ -376,6 +382,7 @@ const ONSITE_SCRIPT = `(() => {
   const vehicleButtons = [...document.querySelectorAll("[data-onsite-vehicle-filter]")];
   const count = document.getElementById("onsite-visible-count");
   const empty = document.getElementById("onsite-empty");
+  const search = document.getElementById("onsite-search");
   let index = "全部";
   let vehicle = "全部";
   function sync(buttons, attribute, value) {
@@ -386,12 +393,15 @@ const ONSITE_SCRIPT = `(() => {
     });
   }
   function refresh() {
-    const visible = rows.filter((row) => (index === "全部" || row.dataset.onsiteIndex === index) && (vehicle === "全部" || row.dataset.onsiteVehicle === vehicle));
+    // 与场外搜索同一套归一化：忽略大小写、空格与标点，命中中文、代码或拼音全拼/首字母。
+    const query = search ? search.value.trim().toLowerCase().replace(/[^a-z0-9\\u3400-\\u9fff]+/g, "") : "";
+    const visible = rows.filter((row) => (!query || String(row.dataset.onsiteSearch || "").includes(query)) && (index === "全部" || row.dataset.onsiteIndex === index) && (vehicle === "全部" || row.dataset.onsiteVehicle === vehicle));
     const visibleSet = new Set(visible);
     rows.forEach((row) => { row.hidden = !visibleSet.has(row); });
     if (count) count.textContent = String(visible.length);
     if (empty) empty.style.display = visible.length ? "none" : "block";
   }
+  if (search) search.addEventListener("input", refresh);
   indexButtons.forEach((button) => button.addEventListener("click", () => { index = button.dataset.onsiteIndexFilter; sync(indexButtons, "onsiteIndexFilter", index); refresh(); }));
   vehicleButtons.forEach((button) => button.addEventListener("click", () => { vehicle = button.dataset.onsiteVehicleFilter; sync(vehicleButtons, "onsiteVehicleFilter", vehicle); refresh(); }));
   refresh();
@@ -449,7 +459,8 @@ function onsiteSectionHtml(payload) {
   const indexOptions = ([...new Set(quotes.map((quote) => quote.index || "").filter(Boolean))] as string[]).sort();
   const vehicleOptions = ([...new Set(quotes.map((quote) => quote.vehicle || "").filter(Boolean))] as string[]).sort();
   const filterGroup = (label: string, attribute: string, options: string[]) => `<div class="filter-group" role="group" aria-label="按${label}筛选"><span class="filter-label">${label}</span><div class="chips"><button class="filter-button active" type="button" ${attribute}="全部" aria-pressed="true">全部</button>${options.map((option) => `<button class="filter-button" type="button" ${attribute}="${escapeHtml(option)}" aria-pressed="false">${escapeHtml(option === "ETF" || option === "LOF" ? option : onsiteIndexLabel(option))}</button>`).join("")}</div></div>`;
-  const filters = `<div class="onsite-filters">${filterGroup("指数", "data-onsite-index-filter", indexOptions)}${filterGroup("类型", "data-onsite-vehicle-filter", vehicleOptions)}</div>`;
+  const search = `<label class="search"><span class="sr-only">搜索场内基金</span><input id="onsite-search" type="search" placeholder="搜索名称、代码、公司或拼音" aria-label="搜索场内基金名称、代码、公司或拼音"></label>`;
+  const filters = `<div class="onsite-filters">${search}${filterGroup("指数", "data-onsite-index-filter", indexOptions)}${filterGroup("类型", "data-onsite-vehicle-filter", vehicleOptions)}</div>`;
 
   const effectivePremium = (quote) => {
     if (Number.isFinite(quote.premiumCalibratedPct)) return quote.premiumCalibratedPct;
@@ -480,7 +491,8 @@ function onsiteSectionHtml(payload) {
       ? `<span class="no-trade-badge" title="今日尚未有任何成交（停牌或开盘后暂未成交）；价格与实时溢价不更新，校准溢价按最近一个有成交的收盘价计算">今日无成交</span>`
       : "";
     const detailHref = `onsite/${escapeHtml(quote.code)}/`;
-    return `<tr class="onsite-row" data-onsite-index="${escapeHtml(quote.index || "")}" data-onsite-vehicle="${escapeHtml(quote.vehicle || "")}" data-onsite-premium="${Number.isFinite(calibrated) ? calibrated : ""}" data-onsite-code="${escapeHtml(quote.code)}"><td class="onsite-cell-code" data-label="代码"><a class="onsite-code" href="${detailHref}">${escapeHtml(quote.code)}</a></td><td class="onsite-cell-fund" data-label="名称"><div class="fund-cell">${quote.manager ? renderManagerMark(quote.manager) : ""}<div class="fund-body"><strong class="onsite-name">${escapeHtml(quote.name || "—")}</strong><span class="onsite-manager">${escapeHtml(quote.manager || "")}</span>${carriedBadge}${noTradeBadge}</div></div></td><td data-label="指数">${escapeHtml(onsiteIndexLabel(quote.index))}</td><td data-label="类型"><span class="vehicle-badge vehicle-${escapeHtml(String(quote.vehicle || "").toLowerCase())}">${escapeHtml(onsiteVehicleLabel(quote.vehicle))}</span></td><td data-label="收盘价">${escapeHtml(formatQuotePrice(quote.price))}<small class="onsite-date">${escapeHtml(noTrade ? "今日无成交" : quote.priceDate || "")}</small></td><td data-label="参考净值">${escapeHtml(formatQuotePrice(quote.refNav, 4))}<small class="onsite-ref-kind">${escapeHtml(refNavKindLongLabel(quote.refNavKind))}</small></td><td class="onsite-cell-calibrated" data-label="校准溢价"><span class="onsite-premium premium-${calibratedBand.key}">${escapeHtml(formatPremium(calibrated))}</span><small class="onsite-date">${escapeHtml(quote.calibratedForDate ? `校准日 ${quote.calibratedForDate}` : "")}</small></td><td data-label="实时溢价"><span class="onsite-premium premium-${liveBand.key}">${escapeHtml(formatPremium(live))}</span><small class="onsite-date">含美股时差</small></td><td data-label="净值日期">${escapeHtml(quote.navDate || quote.refNavDate || "—")}</td><td data-label="成交额">${escapeHtml(formatTurnoverCny(quote.turnoverCny))}</td><td data-label="可靠性"><span class="grade grade-${escapeHtml(grade)}" title="${escapeHtml(reason)}" aria-label="证据等级 ${escapeHtml(grade)}">${escapeHtml(grade)}</span><small class="onsite-why">${escapeHtml(reason)}</small></td><td class="onsite-cell-evidence" data-label="证据"><a class="source-link" href="${detailHref}">详情与来源</a></td></tr>`;
+    const searchText = buildSearchText(quote.name, quote.manager, quote.code, onsiteIndexLabel(quote.index), ONSITE_INDEX_SEARCH_ALIASES[quote.index], quote.vehicle);
+    return `<tr class="onsite-row" data-onsite-search="${escapeHtml(searchText)}" data-onsite-index="${escapeHtml(quote.index || "")}" data-onsite-vehicle="${escapeHtml(quote.vehicle || "")}" data-onsite-premium="${Number.isFinite(calibrated) ? calibrated : ""}" data-onsite-code="${escapeHtml(quote.code)}"><td class="onsite-cell-code" data-label="代码"><a class="onsite-code" href="${detailHref}">${escapeHtml(quote.code)}</a></td><td class="onsite-cell-fund" data-label="名称"><div class="fund-cell">${quote.manager ? renderManagerMark(quote.manager) : ""}<div class="fund-body"><strong class="onsite-name">${escapeHtml(quote.name || "—")}</strong><span class="onsite-manager">${escapeHtml(quote.manager || "")}</span>${carriedBadge}${noTradeBadge}</div></div></td><td data-label="指数">${escapeHtml(onsiteIndexLabel(quote.index))}</td><td data-label="类型"><span class="vehicle-badge vehicle-${escapeHtml(String(quote.vehicle || "").toLowerCase())}">${escapeHtml(onsiteVehicleLabel(quote.vehicle))}</span></td><td data-label="收盘价">${escapeHtml(formatQuotePrice(quote.price))}<small class="onsite-date">${escapeHtml(noTrade ? "今日无成交" : quote.priceDate || "")}</small></td><td data-label="参考净值">${escapeHtml(formatQuotePrice(quote.refNav, 4))}<small class="onsite-ref-kind">${escapeHtml(refNavKindLongLabel(quote.refNavKind))}</small></td><td class="onsite-cell-calibrated" data-label="校准溢价"><span class="onsite-premium premium-${calibratedBand.key}">${escapeHtml(formatPremium(calibrated))}</span><small class="onsite-date">${escapeHtml(quote.calibratedForDate ? `校准日 ${quote.calibratedForDate}` : "")}</small></td><td data-label="实时溢价"><span class="onsite-premium premium-${liveBand.key}">${escapeHtml(formatPremium(live))}</span><small class="onsite-date">含美股时差</small></td><td data-label="净值日期">${escapeHtml(quote.navDate || quote.refNavDate || "—")}</td><td data-label="成交额">${escapeHtml(formatTurnoverCny(quote.turnoverCny))}</td><td data-label="可靠性"><span class="grade grade-${escapeHtml(grade)}" title="${escapeHtml(reason)}" aria-label="证据等级 ${escapeHtml(grade)}">${escapeHtml(grade)}</span><small class="onsite-why">${escapeHtml(reason)}</small></td><td class="onsite-cell-evidence" data-label="证据"><a class="source-link" href="${detailHref}">详情与来源</a></td></tr>`;
   }).join("");
   const table = `<div class="table-wrap onsite-table-wrap"><table id="onsite-table"><caption class="sr-only">场内折溢价：校准溢价按同日收盘价与同日单位净值计算，实时溢价含美股时差；D 级表示无法核验，不代表可交易。</caption><thead><tr><th scope="col">代码</th><th scope="col">名称</th><th scope="col">指数</th><th scope="col">类型</th><th scope="col">收盘价</th><th scope="col">参考净值</th><th scope="col">校准溢价</th><th scope="col">实时溢价</th><th scope="col">净值日期</th><th scope="col">成交额</th><th scope="col">可靠性</th><th scope="col">证据</th></tr></thead><tbody id="onsite-body">${rows}</tbody></table><div id="onsite-empty" class="empty" role="status"><p>没有符合当前条件的场内基金</p></div></div>`;
   return `<section class="onsite" id="onsite-premium">${head}${method}${healthNote}${stats}${filters}${table}</section>`;

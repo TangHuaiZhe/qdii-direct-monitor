@@ -615,6 +615,70 @@ test("onsite section always shows the complete filterable list", () => {
   assert.match(html, /data-onsite-code="161125"/);
 });
 
+test("onsite section supports search over name, code, manager and pinyin", () => {
+  const html = renderHtml(onsitePayload());
+  assert.match(html, /<label class="search"><span class="sr-only">搜索场内基金<\/span><input id="onsite-search" type="search" placeholder="搜索名称、代码、公司或拼音" aria-label="搜索场内基金名称、代码、公司或拼音"><\/label>/);
+  assert.ok(html.indexOf('id="onsite-search"') > html.indexOf('id="onsite-premium"'), "onsite search lives inside the onsite panel, not the OTC one");
+  // 行上必须带预计算的检索串：中文名、代码、基金公司、指数标签与拼音全拼/首字母。
+  const row = html.match(/<tr class="onsite-row" data-onsite-search="([^"]*)"[^>]*data-onsite-code="159655"/);
+  assert.ok(row, "onsite rows carry a search dataset");
+  const searchText = row[1];
+  assert.ok(searchText.includes("标普500etf华夏"), "keeps the raw name");
+  assert.ok(searchText.includes("159655"), "matches the code");
+  assert.ok(searchText.includes("华夏基金"), "matches the manager");
+  assert.ok(searchText.includes("biaopu"), "matches pinyin");
+  assert.ok(searchText.includes("hxjj"), "matches pinyin initials");
+  // 未在名称里出现的指数全称也要能搜到，否则「纳斯达克」搜不到「纳指ETF」。
+  const nasdaqRow = html.match(/data-onsite-search="([^"]*)"[^>]*data-onsite-code="159501"/);
+  assert.ok(nasdaqRow && nasdaqRow[1].includes("纳斯达克"), "index label is searchable");
+  assert.match(html, /const query = search\.value\.trim\(\)\.toLowerCase\(\)/);
+  assert.match(html, /String\(row\.dataset\.onsiteSearch \|\| ""\)\.includes\(query\)/);
+  assert.match(html, /search\.addEventListener\("input", refresh\)/);
+});
+
+test("onsite section search actually filters rows when the page script runs", () => {
+  const html = renderHtml(onsitePayload());
+  const scriptMatch = html.match(/<script>(\(\(\) => \{\n  const table = document\.getElementById\("onsite-table"\);[\s\S]*?\}\)\(\);)<\/script>/);
+  assert.ok(scriptMatch, "onsite script is inlined in the page");
+  const rowMarkup = [...html.matchAll(/<tr class="onsite-row" data-onsite-search="([^"]*)"[^>]*data-onsite-index="([^"]*)"[^>]*data-onsite-vehicle="([^"]*)"[^>]*data-onsite-code="([^"]*)"/g)]
+    .map((match) => ({ dataset: { onsiteSearch: match[1], onsiteIndex: match[2], onsiteVehicle: match[3] }, code: match[4], hidden: false }));
+  assert.ok(rowMarkup.length > 1, "fixture renders several onsite rows");
+  const search = { value: "", handlers: {}, addEventListener(type, handler) { this.handlers[type] = handler; } };
+  const count = { textContent: "" };
+  const empty = { style: {} };
+  const tableElement = { querySelectorAll: () => [] };
+  const bodyElement = { querySelectorAll: () => rowMarkup };
+  const byId = { "onsite-table": tableElement, "onsite-body": bodyElement, "onsite-visible-count": count, "onsite-empty": empty, "onsite-search": search };
+  const documentStub = { getElementById: (id) => byId[id] || null, querySelectorAll: () => [] };
+  new Function("document", scriptMatch[1])(documentStub);
+  assert.equal(count.textContent, String(rowMarkup.length));
+  assert.equal(empty.style.display, "none");
+
+  const visibleCodes = () => rowMarkup.filter((row) => !row.hidden).map((row) => row.code).sort();
+  search.value = "biaopu";
+  search.handlers.input();
+  assert.deepEqual(visibleCodes(), ["159612", "159655", "161125", "513500", "513650"], "pinyin narrows the list to S&P 500 funds only");
+  assert.equal(count.textContent, "5");
+
+  search.value = " 5131 00 ";
+  search.handlers.input();
+  assert.deepEqual(visibleCodes(), ["513100"], "code search ignores spaces");
+
+  search.value = "纳斯达克";
+  search.handlers.input();
+  assert.ok(visibleCodes().includes("159501"), "index alias matches funds whose short name only says 纳指");
+
+  search.value = "zzzz";
+  search.handlers.input();
+  assert.deepEqual(visibleCodes(), [], "no match hides every row");
+  assert.equal(count.textContent, "0");
+  assert.equal(empty.style.display, "block");
+
+  search.value = "";
+  search.handlers.input();
+  assert.equal(count.textContent, String(rowMarkup.length), "clearing the box restores the full list");
+});
+
 test("onsite section refuses to fall back to old values without a trusted quote", () => {
   const emptyHtml = renderHtml(onsitePayload({ quotes: [], quotesByCode: {}, premiumSummary: null }));
   assert.match(emptyHtml, /暂无可信场内数据/);
