@@ -1,7 +1,44 @@
 "use strict";
 const { createAdapter } = require("./base");
-const { normalizeExtractedText, resourceToHtml } = require("../parser");
+const { normalizeExtractedText, resourceToHtml, resourceToText } = require("../parser");
 const { readEventCache, updateNoticeTimeline } = require("../notice-events");
+
+// 建信每年另发一份「YYYY年因境外主要交易市场休市暂停申购、赎回等业务的公告」，只列当年境外休市日，
+// 不改额度。它不能进额度事件时间线（进不去就会把「最新公告未解析」判成 stale 并降成 unknown/D），
+// 单独解析出日期名单，用来在名单当天标出「临时暂停」。
+const HOLIDAY_SCHEDULE_TITLE = /(\d{4})年因境外主要(?:交易)?市场(?:休市|节假日|非交易日)[^。]{0,30}暂停申购/;
+
+function isHolidayScheduleNotice(notice) {
+  return HOLIDAY_SCHEDULE_TITLE.test(String(notice?.title || ""));
+}
+
+function holidayYearFromTitle(title) {
+  return String(title || "").match(HOLIDAY_SCHEDULE_TITLE)?.[1] || null;
+}
+
+// 正文按「1月18日」列日期且不带年份（年份写在公告标题上），落款「2026年12月30日」带年份。
+// 后顾断言同时排除「年」和数字：否则会在「12月30日」里从第二位起误匹配成「2月30日」。
+function holidayDatesFromText(text, year) {
+  const dates = new Set();
+  if (!/^\d{4}$/.test(String(year || ""))) return dates;
+  const compact = String(text || "").replace(/\s+/g, "");
+  const pattern = /(?<![年\d])(\d{1,2})月(\d{1,2})日/g;
+  let match;
+  while ((match = pattern.exec(compact)) !== null) {
+    const month = Number(match[1]);
+    const day = Number(match[2]);
+    if (month < 1 || month > 12 || day < 1 || day > 31) continue;
+    dates.add(`${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`);
+  }
+  return dates;
+}
+
+function shanghaiDate(observedAt) {
+  const stamp = Date.parse(observedAt || new Date().toISOString());
+  const resolved = Number.isNaN(stamp) ? new Date() : new Date(stamp);
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit" })
+    .format(resolved);
+}
 
 function decodeNoticeList(resource) {
   const payload = JSON.parse(new TextDecoder().decode(resource.bytes));
@@ -26,7 +63,7 @@ function latestLimitNotice(resource) {
 }
 
 function discoverNoticeCandidates(resource) {
-  return decodeNoticeList(resource).map((notice) => ({
+  return decodeNoticeList(resource).filter((notice) => !isHolidayScheduleNotice(notice)).map((notice) => ({
     manager: "建信基金",
     title: notice.title,
     url: `https://www.ccbfund.cn/resource/static/content/${notice.cntId}.html`,
@@ -74,6 +111,34 @@ function parseDirectAmount(text, fund) {
   return { amount, currency };
 }
 
+function discoverHolidaySchedules(resource) {
+  return decodeNoticeList(resource).filter(isHolidayScheduleNotice).map((notice) => ({
+    manager: "建信基金",
+    title: notice.title,
+    url: `https://www.ccbfund.cn/resource/static/content/${notice.cntId}.html`,
+    publishedAt: notice.date,
+    fundCodes: [],
+    currencyScope: "all",
+    shareClasses: [],
+    eventHint: "unknown",
+    cacheKey: `https://www.ccbfund.cn/resource/static/content/${notice.cntId}.html#attachment-v2`
+  }));
+}
+
+async function loadHolidayDates(adapter, candidate, fund, context) {
+  try {
+    const article = await context.fetchResource(candidate.url, { allowedHosts: adapter.allowedHosts, timeoutMs: context.timeoutMs });
+    const documentUrl = extractDocumentUrl(resourceToHtml(article), article.finalUrl);
+    if (!documentUrl) throw new Error("official holiday schedule has no supported attachment");
+    const document = await context.fetchResource(documentUrl, { allowedHosts: adapter.allowedHosts, timeoutMs: context.timeoutMs });
+    const dates = holidayDatesFromText(await resourceToText(document), holidayYearFromTitle(candidate.title));
+    return dates.size ? dates : null;
+  } catch (error) {
+    context.warnings.push(`${fund.code} ccb holiday schedule: ${error.message}`);
+    return null;
+  }
+}
+
 const NOTICE_PAGE_LIMIT = 3;
 
 function listUrlForPage(url, page) {
@@ -85,9 +150,11 @@ function listUrlForPage(url, page) {
 
 // 建信把同一只基金的限额公告挂在不同基金代码下，最新一页可能只有其它份额类别的公告，
 // 因此按日期倒序翻页，直到出现适用于当前份额类别的公告为止。
+// 页面上出现的年度休市公告单独收集：它不参与「是否已覆盖本份额类别」的翻页判据，也不能当成额度公告。
 async function loadNoticeCandidates(adapter, fund, context) {
   const base = adapter.defaultSource(fund);
   const seen = new Map();
+  const schedules = new Map();
   for (let page = 1; page <= NOTICE_PAGE_LIMIT; page += 1) {
     let list;
     try {
@@ -98,9 +165,10 @@ async function loadNoticeCandidates(adapter, fund, context) {
       break;
     }
     for (const candidate of discoverNoticeCandidates(list)) if (!seen.has(candidate.cacheKey)) seen.set(candidate.cacheKey, candidate);
+    for (const schedule of discoverHolidaySchedules(list)) if (!schedules.has(schedule.cacheKey)) schedules.set(schedule.cacheKey, schedule);
     if ([...seen.values()].some((candidate) => appliesToShareClass(candidate, fund))) break;
   }
-  return [...seen.values()];
+  return { candidates: [...seen.values()], schedules: [...schedules.values()] };
 }
 
 const adapter = createAdapter({ id: "ccb", manager: "建信基金", allowedHosts: ["ccbfund.cn"], parseAmount: parseDirectAmount,
@@ -111,9 +179,14 @@ const adapter = createAdapter({ id: "ccb", manager: "建信基金", allowedHosts
 adapter.collect = async function collect(fund, context) {
   const listUrl = this.defaultSource(fund);
   try {
-    const candidates = await loadNoticeCandidates(this, fund, context);
-    if (!candidates.length) throw new Error("no applicable official limit notice found");
-    const timeline = await updateNoticeTimeline({ adapter: this, fund, context, candidates, fetchCandidate: async (candidate) => {
+    const { candidates, schedules } = await loadNoticeCandidates(this, fund, context);
+    const schedule = schedules.slice().sort((a, b) => String(b.publishedAt || "").localeCompare(String(a.publishedAt || "")))[0] || null;
+    // 年度休市名单先在原文里核一遍：核得出来，就把它从额度时间线剔除（它不改额度）；
+    // 核不出来（抓不到/格式变了）仍按未解析公告对待 → 时间线 stale + unknown/D，不拿旧额度顶上。
+    const holidayDates = schedule ? await loadHolidayDates(this, schedule, fund, context) : null;
+    const applicable = holidayDates || !schedule ? candidates : [...candidates, schedule];
+    if (!applicable.length) throw new Error("no applicable official limit notice found");
+    const timeline = await updateNoticeTimeline({ adapter: this, fund, context, candidates: applicable, fetchCandidate: async (candidate) => {
       const article = await context.fetchResource(candidate.url, { allowedHosts: this.allowedHosts, timeoutMs: context.timeoutMs });
       const documentUrl = extractDocumentUrl(resourceToHtml(article), article.finalUrl);
       if (!documentUrl) throw new Error("official notice has no supported attachment");
@@ -121,7 +194,14 @@ adapter.collect = async function collect(fund, context) {
       candidate.url = documentUrl;
       return context.fetchResource(documentUrl, { allowedHosts: this.allowedHosts, timeoutMs: context.timeoutMs });
     } });
-    return timeline ? [timeline] : [this.unknownRow(fund, context.observedAt, listUrl)];
+    if (!timeline) return [this.unknownRow(fund, context.observedAt, listUrl)];
+    // 名单当天境外市场休市，申购/赎回/定投整体暂停（次日自动恢复），但额度公告本身仍有效，
+    // 所以只改这一天展示的状态，不往事件时间线里写 suspend-all（否则会一直停在那天）。
+    const today = shanghaiDate(context.observedAt);
+    if (holidayDates && (timeline.status === "limited" || timeline.status === "open") && holidayDates.has(today)) {
+      return [{ ...timeline, status: "suspended", limitAmount: null, effectiveDate: today, temporarySuspension: "境外市场休市" }];
+    }
+    return [timeline];
   } catch (error) {
     context.warnings.push(`${fund.code} ccb notices: ${error.message}`);
     if (readEventCache(context.eventCacheDir, this.id, fund.code).length && context.noticeHealth) context.noticeHealth.cacheFallbacks += 1;
@@ -133,5 +213,9 @@ adapter.collect = async function collect(fund, context) {
 
 module.exports = adapter;
 module.exports.discoverNoticeCandidates = discoverNoticeCandidates;
+module.exports.discoverHolidaySchedules = discoverHolidaySchedules;
 module.exports.extractDocumentUrl = extractDocumentUrl;
+module.exports.holidayDatesFromText = holidayDatesFromText;
+module.exports.isHolidayScheduleNotice = isHolidayScheduleNotice;
 module.exports.latestLimitNotice = latestLimitNotice;
+module.exports.shanghaiDate = shanghaiDate;

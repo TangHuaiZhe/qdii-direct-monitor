@@ -567,6 +567,90 @@ test("Ccb keeps the A/C limit when the newest notice only covers the T class", a
   assert.equal(context.warnings.length, 0);
 });
 
+const CCB_LIMIT_TEXT = "建信纳斯达克100指数型证券投资基金（QDII）暂停大额申购、定期定额投资公告 公告送出日期：2026年8月19日 暂停大额申购起始日 2026年8月20日 下属分级基金的交易代码 012751 539001 012753 012752 023422 该分级基金是否暂停大额申购、定期定额投资 是 是 是 是 是 下属分级基金的限制申购金额 1美元 10元 1美元 10元 10元 （2）针对在建信基金直销渠道投资建信纳斯达克100指数型证券投资基金（QDII）人民币份额（基金代码：539001（A类）、012752（C类））的情况，如投资者单日单个基金账户单笔或多笔累计申购、定投金额高于50元（不同份额分别计算），本基金管理人有权拒绝高于50元的部分金额。";
+const CCB_HOLIDAY_TITLE = "关于建信纳斯达克100指数型证券投资基金（QDII）2027年因境外主要交易市场休市暂停申购、赎回等业务的公告";
+
+function ccbContext(observedAt, scheduleAttachment) {
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const scheduleDoc = fs.readFileSync(path.join(__dirname, "fixtures", "ccb-2027-holiday-schedule.doc"));
+  const page = (items) => ({ bytes: Buffer.from(JSON.stringify({ data: { content: items } })), contentType: "application/json" });
+  const health = { candidatesDiscovered: 0, newNotices: 0, parsedNotices: 0, rejectedNotices: 0, conflicts: 0, cacheFallbacks: 0, staleTimelines: 0, timelines: [] };
+  const context = { observedAt, warnings: [], timeoutMs: 10, noticeHealth: health,
+    fetchResource: async (url) => {
+      if (url.includes("/website/v1/api/fund/notice")) return { ...page([
+        { date: "2026-12-30", cntId: 309801, title: CCB_HOLIDAY_TITLE },
+        { date: "2026-08-19", cntId: 303658, title: "建信纳斯达克100指数型证券投资基金（QDII）暂停大额申购、定期定额投资公告" }
+      ]), finalUrl: url };
+      if (url.includes("309801.html")) return { bytes: Buffer.from(scheduleAttachment || '<a href="/resource/upload/notice/012751/holiday.doc">附件</a>'), contentType: "text/html", finalUrl: url };
+      if (url.includes("holiday.doc")) return { bytes: scheduleDoc, contentType: "application/msword", finalUrl: url };
+      if (url.endsWith(".html")) return { bytes: Buffer.from('<a href="/resource/notice/current.doc">附件</a>'), contentType: "text/html", finalUrl: url };
+      return { bytes: Buffer.from(CCB_LIMIT_TEXT), contentType: "text/html", finalUrl: "https://www.ccbfund.cn/resource/notice/current.html" };
+    } };
+  return { context, health };
+}
+
+const CCB_FUND_C = { code: "012752", name: "建信纳指C", manager: "建信基金", currency: "CNY", shareClass: "C",
+  officialSources: [{ url: "https://www.ccbfund.cn/website/v1/api/fund/notice?fundCode=012752", kind: "notice-index" }] };
+
+test("Ccb reads the annual offshore-holiday schedule dates without taking the signature date", async () => {
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const { resourceToText } = require("../src/parser");
+  const ccb = require("../src/adapters/ccb");
+  const bytes = fs.readFileSync(path.join(__dirname, "fixtures", "ccb-2027-holiday-schedule.doc"));
+  const text = await resourceToText({ bytes, contentType: "application/msword", finalUrl: "https://www.ccbfund.cn/resource/upload/notice/012751/holiday.doc" });
+  const dates = ccb.holidayDatesFromText(text, "2027");
+  assert.deepEqual([...dates].sort(), ["2027-01-18", "2027-02-15", "2027-03-26", "2027-05-31", "2027-06-18", "2027-07-05", "2027-09-06", "2027-11-25", "2027-12-24"]);
+  // 落款「2026年12月30日」不能被算成休市日（也不能从「12月30日」里拆出「2月30日」）。
+  assert.equal(dates.has("2027-12-30"), false);
+  assert.equal(dates.has("2027-02-30"), false);
+  assert.equal(ccb.isHolidayScheduleNotice({ title: CCB_HOLIDAY_TITLE }), true);
+  assert.equal(ccb.isHolidayScheduleNotice({ title: "建信纳斯达克100指数型证券投资基金（QDII）暂停大额申购、定期定额投资公告" }), false);
+  const resource = { bytes: Buffer.from(JSON.stringify({ data: { content: [
+    { date: "2026-12-30", cntId: 309801, title: CCB_HOLIDAY_TITLE },
+    { date: "2026-08-19", cntId: 303658, title: "建信纳斯达克100指数型证券投资基金（QDII）暂停大额申购、定期定额投资公告" }
+  ] } })) };
+  assert.deepEqual(ccb.discoverNoticeCandidates(resource).map((item) => item.publishedAt), ["2026-08-19"]);
+  assert.deepEqual(ccb.discoverHolidaySchedules(resource).map((item) => item.publishedAt), ["2026-12-30"]);
+});
+
+test("Ccb keeps the limit timeline current when the newest notice is the annual holiday schedule", async () => {
+  const ccb = require("../src/adapters/ccb");
+  const { context, health } = ccbContext("2026-12-30T02:25:00Z");
+  const rows = await ccb.collect(CCB_FUND_C, context);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].status, "limited");
+  assert.equal(rows[0].limitAmount, 50);
+  assert.equal(rows[0].effectiveDate, "2026-08-20");
+  assert.equal(rows[0].reliability.grade, "B");
+  assert.equal(health.timelines[0].status, "current");
+  assert.equal(context.warnings.length, 0);
+});
+
+test("Ccb marks a declared offshore-holiday date as a temporary suspension", async () => {
+  const ccb = require("../src/adapters/ccb");
+  const { context } = ccbContext("2027-01-18T02:00:00Z");
+  const rows = await ccb.collect(CCB_FUND_C, context);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].status, "suspended");
+  assert.equal(rows[0].limitAmount, null);
+  assert.equal(rows[0].effectiveDate, "2027-01-18");
+  assert.equal(rows[0].temporarySuspension, "境外市场休市");
+  assert.equal(rows[0].reliability.grade, "B");
+});
+
+test("Ccb stays fail-closed when the annual holiday schedule cannot be read", async () => {
+  const ccb = require("../src/adapters/ccb");
+  const { context, health } = ccbContext("2026-12-30T02:25:00Z", "<html><body>公告页缺少附件链接</body></html>");
+  const rows = await ccb.collect(CCB_FUND_C, context);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].status, "unknown");
+  assert.equal(rows[0].reliability.grade, "D");
+  assert.equal(health.timelines[0].status, "stale");
+  assert.ok(context.warnings.some((warning) => warning.includes("ccb holiday schedule")), context.warnings.join(" | "));
+});
+
 test("Ccb selects the newest applicable limit notice and ignores later sales notices", () => {
   const ccb = require("../src/adapters/ccb");
   const resource = { bytes: Buffer.from(JSON.stringify({ data: { content: [
