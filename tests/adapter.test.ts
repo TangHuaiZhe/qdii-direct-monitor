@@ -704,6 +704,98 @@ test("Gf discovers normalized notice candidates for the event pipeline", () => {
   });
 });
 
+const GF_HOLIDAY_TITLE = "关于广发纳斯达克100交易型开放式指数证券投资基金联接基金（QDII）2027年境外主要交易市场节假日暂停申购赎回等业务的公告";
+const GF_LIMIT_TITLE = "关于广发纳斯达克100交易型开放式指数证券投资基金联接基金（QDII）人民币份额调整大额申购金额限制的公告";
+const GF_PRODUCT_TEXT = "广发基金直销渠道 申购状态：限制大额申购，单日单个基金账户累计申购金额不超过5元人民币。";
+const GF_LIMIT_TEXT = "关于广发纳斯达克100交易型开放式指数证券投资基金联接基金（QDII）人民币份额调整大额申购金额限制的公告 自2026年11月26日起，本基金人民币份额单日单个基金账户累计申购金额不超过5元人民币。";
+
+function gfNoticeList() {
+  return `var FundPost4 = {"RECORDS":[
+    {"DOCTITLE":"${GF_HOLIDAY_TITLE}","DOCPUBURL":"http://www.gffunds.com.cn/jjgg/zdsj/202612/P020261231333938807897.pdf","DOCRELTIME":"2026.12.31 09:16:00"},
+    {"DOCTITLE":"${GF_LIMIT_TITLE}","DOCPUBURL":"http://www.gffunds.com.cn/jjgg/zdsj/202611/limit.pdf","DOCRELTIME":"2026.11.26 08:33:00"}
+  ]};`;
+}
+
+function gfContext(observedAt, options = {}) {
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const schedulePdf = fs.readFileSync(path.join(__dirname, "fixtures", "gf-2027-holiday-schedule.pdf"));
+  const health = { candidatesDiscovered: 0, newNotices: 0, parsedNotices: 0, rejectedNotices: 0, conflicts: 0, cacheFallbacks: 0, staleTimelines: 0, timelines: [] };
+  const context = { observedAt, warnings: [], timeoutMs: 10, noticeHealth: health,
+    fetchResource: async (url) => {
+      if (url.includes("/was5/web/search")) return { bytes: Buffer.from(gfNoticeList()), contentType: "text/html", finalUrl: url };
+      if (url.includes("P020261231333938807897.pdf")) {
+        if (options.failSchedule) throw new Error("ETIMEDOUT");
+        return { bytes: schedulePdf, contentType: "application/pdf", finalUrl: url };
+      }
+      if (url.includes("gfwx.gffunds.com.cn/funds")) return { bytes: Buffer.from(GF_PRODUCT_TEXT), contentType: "text/plain", finalUrl: url };
+      return { bytes: Buffer.from(GF_LIMIT_TEXT), contentType: "text/html", finalUrl: `${url.replace(/\.pdf$/, "")}.html` };
+    } };
+  return { context, health };
+}
+
+const GF_FUND = { code: "270042", name: "广发纳斯达克100ETF联接（QDII）人民币A", manager: "广发基金", currency: "CNY", shareClass: "A",
+  officialSources: [{ url: "https://gfwx.gffunds.com.cn/funds/?fundcode=270042", kind: "product" }] };
+
+test("Gf reads the annual offshore-holiday schedule dates and keeps them out of the quota timeline", async () => {
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const { resourceToText } = require("../src/parser");
+  const gf = require("../src/adapters/gf");
+  const bytes = fs.readFileSync(path.join(__dirname, "fixtures", "gf-2027-holiday-schedule.pdf"));
+  const text = await resourceToText({ bytes, contentType: "application/pdf", finalUrl: "https://www.gffunds.com.cn/jjgg/zdsj/202612/P020261231333938807897.pdf" });
+  const dates = gf.holidayDatesFromText(text, "2027");
+  // PDF 抽文本会在数字间插空格（「202 7 年 1 月 1 8 日」），落款「2026年12月31日」不能算进名单。
+  assert.deepEqual([...dates].sort(), ["2027-01-18", "2027-02-15", "2027-03-26", "2027-05-31", "2027-06-18", "2027-07-05", "2027-09-06", "2027-11-25", "2027-12-24"]);
+  assert.equal(dates.has("2027-12-31"), false);
+  assert.equal(gf.isHolidayScheduleNotice({ title: GF_HOLIDAY_TITLE }), true);
+  assert.equal(gf.isHolidayScheduleNotice({ title: GF_LIMIT_TITLE }), false);
+
+  const notices = gfNoticeList();
+  assert.deepEqual(gf.discoverNoticeCandidates(notices, GF_FUND).map((item) => item.publishedAt), ["2026-11-26"]);
+  assert.deepEqual(gf.discoverHolidaySchedules(notices, GF_FUND).map((item) => item.publishedAt), ["2026-12-31"]);
+  assert.equal(gf.pickLatestNotice(notices, GF_FUND).title, GF_LIMIT_TITLE);
+});
+
+test("Gf keeps the quota timeline current when the newest notice is the annual holiday schedule", async () => {
+  const gf = require("../src/adapters/gf");
+  const { context, health } = gfContext("2026-12-31T02:21:00Z");
+  const rows = await gf.collect(GF_FUND, context);
+  const timelineRow = rows.find((row) => (row.source || {}).kind === "notice");
+  assert.ok(timelineRow, JSON.stringify(rows.map((row) => [row.status, row.source && row.source.kind])));
+  assert.equal(timelineRow.status, "limited");
+  assert.equal(timelineRow.limitAmount, 5);
+  assert.equal(timelineRow.effectiveDate, "2026-11-26");
+  assert.equal(health.timelines[0].status, "current");
+  assert.equal(context.warnings.length, 0, context.warnings.join(" | "));
+  assert.equal(rows.some((row) => row.temporarySuspension), false);
+});
+
+test("Gf marks every open/limited row on a declared offshore-holiday date as a temporary suspension", async () => {
+  const gf = require("../src/adapters/gf");
+  const { context } = gfContext("2027-01-18T01:30:00Z");
+  const rows = await gf.collect(GF_FUND, context);
+  assert.ok(rows.length >= 2, "expected both the product row and the notice row");
+  for (const row of rows) {
+    assert.equal(row.status, "suspended", JSON.stringify([row.source && row.source.kind, row.status]));
+    assert.equal(row.limitAmount, null);
+    assert.equal(row.effectiveDate, "2027-01-18");
+    assert.equal(row.temporarySuspension, "境外市场休市");
+  }
+});
+
+test("Gf stays fail-closed when the annual holiday schedule cannot be read", async () => {
+  const gf = require("../src/adapters/gf");
+  const { context, health } = gfContext("2026-12-31T02:21:00Z", { failSchedule: true });
+  const rows = await gf.collect(GF_FUND, context);
+  const timelineRow = rows.find((row) => (row.source || {}).kind === "notice-pending");
+  assert.ok(timelineRow, JSON.stringify(rows.map((row) => [row.status, row.source && row.source.kind])));
+  assert.equal(timelineRow.status, "unknown");
+  assert.equal(timelineRow.reliability.grade, "D");
+  assert.equal(health.timelines[0].status, "stale");
+  assert.ok(context.warnings.some((warning) => warning.includes("gf holiday schedule")), context.warnings.join(" | "));
+});
+
 test("Huitianfu discovers purchase notices from its public POST response", () => {
   const html = `<table><tr><td><a href="/main/a/20260924/12867748.shtml?v=1">关于汇添富纳斯达克100ETF发起式联接（QDII）暂停申购业务的公告</a></td><td>2026-09-24</td><td><a href="/cgi-bin/fundproduct/FundProductAction?function=DownLoad&amp;downId=12867748">下载</a></td></tr>
     <tr><td><a href="/main/a/report.shtml">汇添富纳斯达克100ETF联接2026年季度报告</a></td><td>2026-10-27</td><td><a href="/download-report">下载</a></td></tr></table>`;
